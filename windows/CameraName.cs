@@ -17,7 +17,8 @@ internal static class CameraName
     internal static bool Valid(string name)
     {
         if (String.IsNullOrWhiteSpace(name) || name.Length > Limit ||
-            Regex.IsMatch(name, @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]")) return false;
+            Regex.IsMatch(name, @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}-[\u200d]]") ||
+            String.IsNullOrWhiteSpace(name.Replace("\u200d", ""))) return false;
         for (int i = 0; i < name.Length; i++) {
             if (!Char.IsSurrogate(name[i])) continue;
             if (!Char.IsSurrogatePair(name, i)) return false;
@@ -30,12 +31,14 @@ internal static class CameraName
     {
         string model = null;
         foreach (string row in devices.Split('\n')) {
-            var phone = Regex.Match(row, @"^(?!emulator-)\S+\s+device\s+(.+)$");
+            var phone = Regex.Match(row, @"^(?!emulator-)\S+\s+device(?:\s+(.*))?$");
             if (!phone.Success) continue;
-            if (model != null) return null;
-            model = Regex.Match(phone.Groups[1].Value, @"(?:^|\s)model:(\S+)").Groups[1].Value.Replace('_', ' ').Trim();
+            string next = Regex.Match(phone.Groups[1].Value, @"(?:^|\s)model:(\S+)").Groups[1].Value.Replace('_', ' ').Trim();
+            // USB and wireless ADB can list the same phone twice. Only suggest an unambiguous label.
+            if (!Valid(next) || (model != null && model != next)) return null;
+            model = next;
         }
-        return Valid(model) ? model : null;
+        return model;
     }
 
     static string Registration(string name)

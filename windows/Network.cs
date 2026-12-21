@@ -286,7 +286,7 @@ internal static class Network
                         Save(Line(tls), address, pin);
                     }));
                     if (!dialog.IsDisposed) {
-                        MessageBox.Show(dialog, "Paired. Select SeliaCam in your video app.", "SeliaCam");
+                        MessageBox.Show(dialog, "Paired. Select your camera in your video app.", "SeliaCam");
                         dialog.Close();
                     }
                 } catch (Exception) {

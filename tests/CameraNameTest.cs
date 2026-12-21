@@ -18,11 +18,15 @@ internal static class CameraNameTest
         Check(CameraName.Model("emulator-5554 device model:Emulator\n" + phone) == "Example Phone");
         Check(CameraName.Model("test2 unauthorized model:Other\n" + phone) == "Example Phone");
         Check(CameraName.Model(phone + "test2 device model:Other\n") == null);
+        Check(CameraName.Model(phone + "test2 device\n") == null);
+        Check(CameraName.Model(phone + "192.168.1.2:5555 device model:Example_Phone\n") == "Example Phone");
         Check(CameraName.Model("test2 offline model:Other\n") == null);
         Check(CameraName.Model("test1 device product:test\n") == null);
         Check(CameraName.Model("") == null);
         Check(CameraName.Valid("St\u016fl \u2013 Studio \ud83c\udfa5"));
         Check(CameraName.Valid(new string('x', 63)));
+        Check(CameraName.Valid("\ud83d\udc68\u200d\ud83d\udcbb Desk"));
+        Check(!CameraName.Valid("\u200d"));
         foreach (var bad in new[] { null, " ", "a\nb", "a\u0000b", "a\u202eb", "\ud800", new string('x',64) })
             Check(!CameraName.Valid(bad));
 
