@@ -1,0 +1,38 @@
+<resources>
+    <color name="brand_ink">#0A2827</color>
+    <item type="drawable" name="launcher">@drawable/brand_legacy</item>
+    <string name="amoled" translatable="false">AMOLED</string>
+    <string name="material" translatable="false">Material</string>
+    <style name="Midnight" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0C1114</item>
+        <item name="android:colorAccent">#69E5B9</item>
+    </style>
+    <style name="Daylight" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F3F7F6</item>
+        <item name="android:colorAccent">#07694F</item>
+    </style>
+    <style name="Black" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:colorAccent">#A4E8DE</item>
+    </style>
+    <style name="Ocean" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0D1524</item>
+        <item name="android:colorAccent">#82CFFF</item>
+    </style>
+    <style name="Orchid" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#18131F</item>
+        <item name="android:colorAccent">#D7B3FF</item>
+    </style>
+    <style name="Sand" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FBF4E9</item>
+        <item name="android:colorAccent">#964315</item>
+    </style>
+    <style name="Graphite" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#141414</item>
+        <item name="android:colorAccent">#FAFAFA</item>
+    </style>
+    <style name="Material" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F5F5FF</item>
+        <item name="android:colorAccent">#3F51B5</item>
+    </style>
+</resources>

@@ -1,0 +1,192 @@
+// From a VS x64 prompt, in the DLL output directory:
+// cl /std:c++17 /EHsc /MT path\to\test_filter.cpp ole32.lib strmiids.lib && .\test_filter.exe
+// Synthetic tests only. Never register the DLL, open a camera or start a receiver.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <dshow.h>
+#include <wrl/client.h>
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include "frames.h"
+
+using Microsoft::WRL::ComPtr;
+using namespace selia;
+
+static void frames() {
+    assert(!validSize(0, 0) && !validSize(3, 480) && !validSize(MAXDWORD, 2));
+    assert(!validSize(1920, 1920) && validSize(1080, 1920) && validSize(1920, 1080));
+    assert(!freshAt(100, 0) && !freshAt(100, 101));
+    assert(freshAt(3000, 1501) && !freshAt(3000, 1500));
+
+    const BYTE nv12[] = {50,51,52,53,54,55,56,57,80,90,81,91};
+    const BYTE yuy2[] = {50,80,51,90,52,80,53,90,54,81,55,91,56,81,57,91};
+    BYTE out[sizeof(yuy2)]{};
+    render(nv12, 2, 4, out, {2,4});
+    assert(memcmp(out, yuy2, sizeof(out)) == 0);
+
+    Mode landscape{16,8};
+    std::vector<BYTE> padded(landscape.bytes());
+    render(nv12, 2, 4, padded.data(), landscape);
+    for (int i = 0; i < landscape.bytes(); i += 2) {
+        int x = (i / 2) % landscape.width;
+        if (x < 6 || x >= 10) assert(padded[i] == 16 && padded[i+1] == 128);
+        else assert(padded[i] >= 50 && padded[i] <= 57);
+    }
+
+    for (Mode size : {Mode{1280,720}, Mode{1920,1080}, Mode{640,360}}) {
+        int area = size.width * size.height;
+        std::vector<BYTE> input(area * 3 / 2), actual(size.bytes());
+        for (size_t i = 0; i < input.size(); ++i) input[i] = BYTE(i * 19 + i / size.width);
+        render(input.data(), size.width, size.height, actual.data(), size);
+        for (int i = 0; i < area; ++i) {
+            assert(actual[2*i] == input[i]);
+            assert(actual[2*i+1] == input[area + i / size.width / 2 * size.width + i % size.width]);
+        }
+    }
+}
+
+static void audio() {
+    SharedAudio ring{};
+    BYTE block[blockBytes];
+    AudioCursor cursor;
+    assert(!cursor.copy(ring, 1000, block));
+    auto write = [&](int count, BYTE value) {
+        ring.updated = 1000;
+        for (int i = 0; i < count; ++i) ring.pcm[ring.written++ % sizeof(ring.pcm)] = value;
+    };
+    write(blockBytes, 1);
+    write(blockBytes, 2);
+    assert(!cursor.copy(ring, 1000, block));
+    write(blockBytes, 3);
+    for (int i = 1; i <= 3; ++i) {
+        assert(cursor.copy(ring, 1000, block));
+        for (BYTE b : block) assert(b == i);
+    }
+    assert(!cursor.copy(ring, 1020, block)); // An underrun must not replay old speech.
+    write(int(sizeof(ring.pcm)) - 3 * blockBytes - 24, 4);
+    write(3 * blockBytes, 5);
+    assert(cursor.copy(ring, 1040, block)); // Skip the backlog. This block wraps.
+    for (BYTE b : block) assert(b == 5);
+    assert(!cursor.copy(ring, 1501, block));
+    ring.written = 0;
+    write(3 * blockBytes, 6);
+    assert(cursor.copy(ring, 1000, block));
+    for (BYTE b : block) assert(b == 6);
+    ring.updated = 0;
+    assert(!cursor.copy(ring, 1000, block));
+}
+
+// Exercise the real DirectShow allocator and pin negotiation against a local
+// null renderer. The graph stays stopped throughout the test.
+static void connect(IBaseFilter* source, IPin* pin, bool microphone) {
+    CLSID nullRenderer{};
+    assert(SUCCEEDED(CLSIDFromString(L"{C1F400A4-3F08-11D3-9F0B-006008039E37}", &nullRenderer)));
+    ComPtr<IGraphBuilder> graph;
+    ComPtr<IBaseFilter> sink;
+    ComPtr<IEnumPins> pins;
+    ComPtr<IPin> in;
+    assert(CoCreateInstance(CLSID_FilterGraph, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&graph)) == S_OK);
+    assert(CoCreateInstance(nullRenderer, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sink)) == S_OK);
+    assert(SUCCEEDED(graph->AddFilter(source, L"Source")) && SUCCEEDED(graph->AddFilter(sink.Get(), L"Sink")));
+    assert(sink->EnumPins(&pins) == S_OK && pins->Next(1, &in, nullptr) == S_OK);
+    assert(graph->ConnectDirect(pin, in.Get(), nullptr) == S_OK);
+    AM_MEDIA_TYPE type{};
+    assert(pin->ConnectionMediaType(&type) == S_OK);
+    assert(type.majortype == (microphone ? MEDIATYPE_Audio : MEDIATYPE_Video));
+    CoTaskMemFree(type.pbFormat);
+    assert(SUCCEEDED(graph->Disconnect(pin)) && SUCCEEDED(graph->Disconnect(in.Get())));
+    assert(SUCCEEDED(graph->RemoveFilter(source)) && SUCCEEDED(graph->RemoveFilter(sink.Get())));
+}
+
+static void enumerate(HMODULE dll, bool microphone) {
+    auto create = reinterpret_cast<decltype(&DllGetClassObject)>(
+        reinterpret_cast<void*>(GetProcAddress(dll, "DllGetClassObject")));
+    CLSID cls{};
+    auto id = microphone ? L"{49DCD8C2-A39C-47D7-8602-F30B5F5A6A93}" : L"{3683C252-916C-49B8-BF53-83FBA06748B4}";
+    assert(create && SUCCEEDED(CLSIDFromString(id, &cls)));
+    ComPtr<IClassFactory> factory;
+    ComPtr<IBaseFilter> source;
+    assert(create(cls, IID_PPV_ARGS(&factory)) == S_OK);
+    assert(factory->CreateInstance(nullptr, IID_PPV_ARGS(&source)) == S_OK);
+    ComPtr<IEnumPins> pins;
+    ComPtr<IPin> pin, extra;
+    assert(source->EnumPins(&pins) == S_OK && pins->Next(1, &pin, nullptr) == S_OK);
+    assert(pins->Next(1, &extra, nullptr) == S_FALSE);
+    connect(source.Get(), pin.Get(), microphone);
+    ComPtr<IKsPropertySet> props;
+    GUID category{};
+    DWORD returned = 0;
+    assert(pin.As(&props) == S_OK);
+    assert(props->Get(AMPROPSETID_Pin, AMPROPERTY_PIN_CATEGORY, nullptr, 0,
+                      &category, sizeof(category), &returned) == S_OK);
+    assert(category == PIN_CATEGORY_CAPTURE && returned == sizeof(GUID));
+    ComPtr<IAMStreamConfig> config;
+    int count, bytes;
+    assert(pin.As(&config) == S_OK);
+    assert(config->GetNumberOfCapabilities(&count, &bytes) == S_OK);
+    if (microphone) {
+        assert(count == 1 && bytes == sizeof(AUDIO_STREAM_CONFIG_CAPS));
+        AUDIO_STREAM_CONFIG_CAPS caps{};
+        AM_MEDIA_TYPE* mt = nullptr;
+        assert(config->GetStreamCaps(0, &mt, reinterpret_cast<BYTE*>(&caps)) == S_OK);
+        assert(mt->majortype == MEDIATYPE_Audio && mt->subtype == MEDIASUBTYPE_PCM);
+        assert(mt->formattype == FORMAT_WaveFormatEx && mt->cbFormat == sizeof(WAVEFORMATEX));
+        auto wave = reinterpret_cast<WAVEFORMATEX*>(mt->pbFormat);
+        assert(wave->wFormatTag == WAVE_FORMAT_PCM && wave->nChannels == 1 && wave->nSamplesPerSec == 48000);
+        assert(wave->nBlockAlign == 2 && wave->wBitsPerSample == 16 && wave->nAvgBytesPerSec == 96000);
+        assert(config->SetFormat(mt) == S_OK && pin->QueryAccept(mt) == S_OK);
+        wave->nSamplesPerSec = 44100;
+        assert(FAILED(config->SetFormat(mt)) && pin->QueryAccept(mt) == S_FALSE);
+        CoTaskMemFree(mt->pbFormat);
+        CoTaskMemFree(mt);
+        return;
+    }
+    assert(count == 3 && bytes == sizeof(VIDEO_STREAM_CONFIG_CAPS));
+    for (int i = 0; i < count; ++i) {
+        VIDEO_STREAM_CONFIG_CAPS caps{};
+        AM_MEDIA_TYPE* mt = nullptr;
+        assert(config->GetStreamCaps(i, &mt, reinterpret_cast<BYTE*>(&caps)) == S_OK);
+        assert(mt->subtype == MEDIASUBTYPE_YUY2 && mt->formattype == FORMAT_VideoInfo);
+        auto info = reinterpret_cast<VIDEOINFOHEADER*>(mt->pbFormat);
+        assert(info->bmiHeader.biWidth == caps.InputSize.cx);
+        assert(info->bmiHeader.biHeight == caps.InputSize.cy);
+        assert(info->AvgTimePerFrame == 333333);
+        assert(config->SetFormat(mt) == S_OK && pin->QueryAccept(mt) == S_OK);
+        info->AvgTimePerFrame = 1;
+        assert(FAILED(config->SetFormat(mt)) && pin->QueryAccept(mt) == S_FALSE);
+        CoTaskMemFree(mt->pbFormat);
+        CoTaskMemFree(mt);
+    }
+    assert(config->SetFormat(nullptr) == S_OK);
+    ComPtr<IEnumMediaTypes> types;
+    AM_MEDIA_TYPE* all[4]{};
+    ULONG fetched = 0;
+    assert(pin->EnumMediaTypes(&types) == S_OK && types->Next(4, all, &fetched) == S_FALSE);
+    assert(fetched == 3);
+    for (auto type : all) if (type) {
+        CoTaskMemFree(type->pbFormat);
+        CoTaskMemFree(type);
+    }
+}
+
+int main() {
+    frames();
+    audio();
+    assert(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
+    HMODULE dll = LoadLibraryExW(L"SeliaCam.dll", nullptr,
+                                LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    assert(dll);
+    enumerate(dll, false);
+    enumerate(dll, true);
+    auto unload = reinterpret_cast<decltype(&DllCanUnloadNow)>(
+        reinterpret_cast<void*>(GetProcAddress(dll, "DllCanUnloadNow")));
+    assert(unload && unload() == S_OK);
+    FreeLibrary(dll);
+    CoUninitialize();
+    puts("PASS: NV12 conversion, aspect ratio, stale frames, PCM ring, COM and media negotiation");
+}

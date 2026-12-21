@@ -1,0 +1,161 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+internal static class Receiver
+{
+    [DllImport("SeliaDecode.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern IntPtr decoderOpen();
+    [DllImport("SeliaDecode.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern int decoderFeed(IntPtr ctx, byte[] bytes, int length, long pts, int rotation, int mirror);
+    [DllImport("SeliaDecode.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern void decoderClose(IntPtr ctx);
+    [DllImport("kernel32.dll")]
+    static extern long GetTickCount64();
+
+    internal static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeliaCam");
+    static readonly ManualResetEvent Quit = new ManualResetEvent(false);
+    static volatile bool pairRequested;
+    static volatile bool usingMenu;
+    internal static volatile string status = "Ready";
+    static Mutex gate;
+    static MemoryMappedViewAccessor shared;
+
+    static bool Demand()
+    {
+        if (Quit.WaitOne(0)) return false;
+        try { if (!gate.WaitOne(150)) return false; }
+        catch (AbandonedMutexException) { }
+        try {
+            long age = GetTickCount64() - shared.ReadInt64(0);
+            return age >= 0 && age < 700;
+        } finally { gate.ReleaseMutex(); }
+    }
+
+    internal static void StreamVideo(Stream stream, string mode)
+    {
+        if (!Demand()) return;
+        status = "Opening " + mode;
+        Audio audio = null;
+        IntPtr decoder = decoderOpen();
+        if (decoder == IntPtr.Zero) throw new InvalidOperationException("Decoder unavailable");
+        try {
+            var header = new byte[13];
+            var bytes = new byte[4 * 1024 * 1024];
+            long tick = 0, last = GetTickCount64();
+            int frames = 0;
+            while (true) {
+                long now = GetTickCount64();
+                if (now >= tick) {
+                    if (!Demand()) break;
+                    stream.WriteByte(1);
+                    tick = now + 250;
+                }
+                Network.Read(stream, header, 13);
+                int size = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(header, 0));
+                long pts = IPAddress.NetworkToHostOrder(BitConverter.ToInt64(header, 4));
+                if (size >= -1920 && size < 0 && (size & 1) == 0) {
+                    Network.Read(stream, bytes, -size);
+                    if (audio == null) audio = new Audio();
+                    audio.Push(bytes, -size);
+                    continue;
+                }
+                if (size <= 0 || size > bytes.Length || header[12] > 7) throw new InvalidDataException();
+                Network.Read(stream, bytes, size);
+                int n = decoderFeed(decoder, bytes, size, pts, (header[12] & 3) * 90, header[12] >> 2);
+                if (n < 0) throw new InvalidDataException("Decoder error " + n.ToString("X8"));
+                frames += n;
+                if (now - last >= 1000) {
+                    status = mode + "  " + Math.Round(1000d * frames / (now - last)) + " fps";
+                    frames = 0;
+                    last = now;
+                }
+            }
+        } finally { if (audio != null) audio.Dispose(); decoderClose(decoder); }
+    }
+
+    static void Run(bool auto)
+    {
+        long last = GetTickCount64();
+        while (!Quit.WaitOne(0)) {
+            bool pair = pairRequested;
+            pairRequested = false;
+            if (pair || Demand()) {
+                status = pair ? "Pairing via USB" : "Waiting for phone";
+                try {
+                    bool usb = false;
+                    try { usb = Network.Usb(pair); }
+                    catch (IOException) { }
+                    catch (SocketException) { }
+                    if (!usb && pair) status = "Connect one USB phone and choose Wi-Fi";
+                    else if (!usb && Demand()) Network.Wifi();
+                } catch (Exception ex) {
+                    status = "Reconnect: " + ex.GetType().Name;
+                }
+                last = GetTickCount64();
+                if (!pair && !Demand()) status = "Ready";
+                Quit.WaitOne(350);
+            } else {
+                if (auto && !usingMenu && GetTickCount64() - last > 4500) break;
+                Quit.WaitOne(150);
+            }
+        }
+        Quit.Set();
+    }
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        bool auto = Array.IndexOf(args, "--auto") >= 0;
+        bool first;
+        using (var single = new Mutex(true, @"Local\SeliaCam.Receiver.v1", out first)) {
+            if (!first) return;
+            using (gate = new Mutex(false, @"Local\SeliaCam.Mutex.v1"))
+            using (var memory = MemoryMappedFile.CreateOrOpen(@"Local\SeliaCam.v1", 24 + 1920 * 1080 * 3 / 2))
+            using (shared = memory.CreateViewAccessor())
+            using (var menu = new ContextMenuStrip())
+            using (var icon = new NotifyIcon())
+            using (var timer = new System.Windows.Forms.Timer()) {
+                icon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                icon.Text = "SeliaCam";
+                menu.Items.Add("SeliaCam").Enabled = false;
+                menu.Items.Add("Pair Wi-Fi via USB", null, (s, e) => pairRequested = true);
+                menu.Items.Add("Pair manually", null, (s, e) => {
+                    usingMenu = true;
+                    try { Network.PairManually(); } finally { usingMenu = false; }
+                });
+                var wireless = new ToolStripMenuItem("Use connected wireless ADB");
+                wireless.Click += (s, e) => {
+                    Network.ToggleWirelessAdb();
+                    wireless.Checked = Network.WirelessAdb;
+                };
+                menu.Items.Add(wireless);
+                menu.Items.Add("Forget Wi-Fi", null, (s, e) => {
+                    Network.Forget();
+                    status = "Wi-Fi pairing removed";
+                });
+                menu.Items.Add("Exit", null, (s, e) => Quit.Set());
+                icon.ContextMenuStrip = menu;
+                icon.Visible = true;
+                var worker = new Thread(() => Run(auto));
+                worker.Start();
+                timer.Interval = 250;
+                timer.Tick += (s, e) => {
+                    if (Quit.WaitOne(0)) Application.ExitThread();
+                    else icon.Text = menu.Items[0].Text = "SeliaCam | " + status;
+                };
+                timer.Start();
+                Application.Run();
+                Quit.Set();
+                worker.Join();
+                icon.Visible = false;
+            }
+        }
+    }
+}

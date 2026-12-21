@@ -1,0 +1,552 @@
+package com.majkeylab.seliacam;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.hardware.camera2.*;
+import android.os.*;
+import android.util.Range;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+
+import static android.hardware.camera2.CameraCharacteristics.*;
+import static android.view.ViewGroup.LayoutParams.*;
+
+public final class MainActivity extends Activity {
+    private int background, panelColor, muted, accent, selected, foreground, error, stopFill;
+    private boolean lightTheme;
+    private SharedPreferences prefs;
+    private final Map<String,CameraCharacteristics> cameras = new LinkedHashMap<>();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private LinearLayout page;
+    private TextView status, info, action, helper, pair, lens, light, mirror, mic, rotate;
+    private TextureView preview;
+    private Surface surface;
+    private boolean advanced;
+    private final Runnable ticker = new Runnable() {
+        public void run() { refresh(); main.postDelayed(this, 500); }
+    };
+
+    @Override public void onCreate(Bundle saved) {
+        prefs = getSharedPreferences("settings", 0);
+        Palette palette = Palette.get(prefs.getInt("theme", 1), getResources().getConfiguration());
+        setTheme(palette.style);
+        super.onCreate(saved);
+        background = palette.background;
+        panelColor = palette.panel;
+        selected = palette.selected;
+        accent = palette.accent;
+        lightTheme = palette.light;
+        foreground = lightTheme ? 0xff10181b : 0xfff4f9f8;
+        muted = lightTheme ? 0xff52626a : 0xffadbbc1;
+        error = lightTheme ? 0xffa52519 : 0xffffac99;
+        stopFill = lightTheme ? 0xffffdfda : 0xff372421;
+        int flags = 0;
+        if (lightTheme && Build.VERSION.SDK_INT >= 23) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (lightTheme && Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+        if (!lightTheme || Build.VERSION.SDK_INT >= 23) getWindow().setStatusBarColor(background);
+        if (!lightTheme || Build.VERSION.SDK_INT >= 26) getWindow().setNavigationBarColor(background);
+        advanced = saved != null && saved.getBoolean("advanced");
+        if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                    if (advanced) { advanced = false; show(); } else finish();
+                });
+        loadCameras();
+        show();
+    }
+
+    private void loadCameras() {
+        CameraManager manager = (CameraManager)getSystemService(CAMERA_SERVICE);
+        try {
+            for (String id : manager.getCameraIdList()) cameras.put(id, manager.getCameraCharacteristics(id));
+        } catch (CameraAccessException | SecurityException ignored) { }
+        if (!cameras.isEmpty() && !cameras.containsKey(prefs.getString("camera", ""))) {
+            String best = cameras.keySet().iterator().next();
+            for (String id : cameras.keySet()) {
+                if (Integer.valueOf(LENS_FACING_BACK).equals(cameras.get(id).get(LENS_FACING))) {
+                    best = id;
+                    break;
+                }
+            }
+            prefs.edit().putString("camera", best).apply();
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("advanced", advanced);
+        super.onSaveInstanceState(state);
+    }
+    @Override protected void onResume() { super.onResume(); main.post(ticker); }
+    @Override protected void onPause() { main.removeCallbacks(ticker); super.onPause(); }
+    @SuppressWarnings("deprecation")
+    @android.annotation.SuppressLint("GestureBackNavigation") // Legacy back for API 21 to 32.
+    @Override public void onBackPressed() {
+        if (advanced) { advanced = false; show(); } else super.onBackPressed();
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private GradientDrawable box(int color, int radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+    private TextView text(String value, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextColor(color);
+        t.setTextSize(size);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setIncludeFontPadding(false);
+        return t;
+    }
+    private void style(TextView t, int icon, int color, int bg, boolean vertical) {
+        t.setTextColor(color);
+        t.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
+                lightTheme ? 0x19000000 : 0x33ffffff), box(bg, t == action ? 28 : 14), null));
+        Drawable d = getDrawable(icon).mutate();
+        d.setTint(color);
+        d.setBounds(0, 0, dp(22), dp(22));
+        t.setCompoundDrawablePadding(dp(6));
+        t.setCompoundDrawables(vertical ? null : d, vertical ? d : null, null, null);
+    }
+
+    private void centerIcon(TextView t) {
+        int content = dp(28) + (int)Math.ceil(t.getPaint().measureText(t.getText().toString()));
+        int pad = Math.max(dp(2), (t.getWidth() - content) / 2);
+        t.setPadding(pad,dp(4),pad,dp(4));
+    }
+    private TextView button(String title, int icon, Runnable click) {
+        TextView t = text(title, 14, foreground);
+        t.setGravity(Gravity.CENTER);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setPadding(dp(3), dp(4), dp(3), dp(4));
+        t.setOnClickListener(v -> click.run());
+        style(t, icon, foreground, panelColor, false);
+        return t;
+    }
+    private LinearLayout row(int h, int margin) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        add(row, h, margin);
+        return row;
+    }
+    private void add(View child, int h, int margin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT, h < 0 ? h : dp(h));
+        lp.topMargin = dp(margin);
+        page.addView(child, lp);
+    }
+    private void cell(LinearLayout row, View v) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, MATCH_PARENT, 1);
+        if (row.getChildCount() > 0) lp.leftMargin = dp(6);
+        row.addView(v, lp);
+    }
+    private void show() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setClipToPadding(false);
+        scroll.setBackgroundColor(background);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setBackgroundColor(background);
+        root.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
+        if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        int width = Math.min(520, getResources().getConfiguration().screenWidthDp);
+        page.setPadding(dp(16), dp(8), dp(16), dp(12));
+        scroll.addView(page, new FrameLayout.LayoutParams(dp(width), WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        LinearLayout header = row(48, 0);
+        TextView title = text(advanced ? getString(R.string.settings) : "SeliaCam", 22, foreground);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        if (!advanced) {
+            Drawable mark = getDrawable(R.drawable.brand_legacy);
+            mark.setBounds(0,0,dp(32),dp(32));
+            title.setCompoundDrawables(mark, null, null, null);
+            title.setCompoundDrawablePadding(dp(10));
+        }
+        header.addView(title, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
+        TextView next = button("", advanced ? R.drawable.ic_check : R.drawable.ic_settings, () -> {
+            advanced = !advanced;
+            show();
+        });
+        next.setContentDescription(getString(advanced ? R.string.close : R.string.settings));
+        header.addView(next, dp(48), dp(48));
+        if (advanced) settings();
+        else {
+            controls(width - 32);
+            LinearLayout.LayoutParams dock = new LinearLayout.LayoutParams(dp(width - 32), dp(56));
+            dock.setMargins(0, dp(8), 0, dp(14));
+            root.addView(action, dock);
+        }
+        setContentView(root);
+        updatePower();
+        refresh();
+    }
+
+    private void controls(int width) {
+        int mode = prefs.getInt("mode", 0);
+        LinearLayout modes = row(50, 12);
+        modes.setBackground(box(panelColor, 17));
+        modes.setPadding(dp(3), dp(3), dp(3), dp(3));
+        String[] names = {"USB", "Wi-Fi", getString(R.string.tether)};
+        int[] icons = {R.drawable.ic_usb, R.drawable.ic_wifi, R.drawable.ic_tether};
+        for (int i = 0; i < names.length; i++) {
+            int value = i;
+            TextView t = button(names[i], icons[i], () -> {
+                if (value != mode) { put("mode", value); show(); }
+            });
+            if (mode == i) style(t, icons[i], accent, selected, false);
+            else style(t, icons[i], muted, panelColor, false);
+            t.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob) -> centerIcon(t));
+            t.setSelected(mode == i);
+            cell(modes, t);
+        }
+        FrameLayout panel = new FrameLayout(this);
+        panel.setBackground(box(0xff14201f, 20));
+        panel.setClipToOutline(true);
+        add(panel, width * 9 / 16, 14);
+        panel.addView(new Viewfinder(this), MATCH_PARENT, MATCH_PARENT);
+        preview = new TextureView(this);
+        preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            Surface target;
+            public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
+                Settings s = new Settings(prefs);
+                texture.setDefaultBufferSize(s.width, s.height);
+                target = new Surface(texture);
+                surface = target;
+                if (prefs.getBoolean("preview", true)) CameraService.setPreview(target);
+            }
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+                if (surface == target) {
+                    CameraService.setPreview(null);
+                    surface = null;
+                }
+                if (target != null) target.release();
+                return true;
+            }
+            public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h) {}
+            public void onSurfaceTextureUpdated(SurfaceTexture t) {}
+        });
+        panel.addView(preview, MATCH_PARENT, MATCH_PARENT);
+        status = text("", 13, accent);
+        status.setPadding(dp(10),dp(5),dp(10),dp(5));
+        status.setBackground(box(0xcc0c1114, 12));
+        FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        badge.setMargins(dp(12), dp(12), 0, 0);
+        panel.addView(status, badge);
+        info = text("", 12, foreground);
+        info.setPadding(dp(10),dp(5),dp(10),dp(5));
+        info.setBackground(box(0xcc0c1114, 12));
+        FrameLayout.LayoutParams stats = new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+        stats.setMargins(0,0,dp(12),dp(12));
+        panel.addView(info, stats);
+
+        LinearLayout tools = row(66, 12);
+        lens = button("", R.drawable.ic_switchcam, this::chooseLens);
+        light = button("", R.drawable.ic_torch, this::chooseLight);
+        rotate = button("", R.drawable.ic_rotate, () -> {
+            put("rotation", (prefs.getInt("rotation", 0) + 90) % 360);
+            updateButtons();
+        });
+        mirror = button(getString(R.string.mirror), R.drawable.ic_mirror, () -> {
+            put("mirror", !prefs.getBoolean("mirror", false));
+            updateButtons();
+        });
+        mic = button(getString(R.string.mic_short), R.drawable.ic_mic, this::toggleMic);
+        mic.setContentDescription(getString(R.string.mic));
+        for (TextView tool : new TextView[]{lens,light,rotate,mirror,mic}) {
+            tool.setTextSize(11);
+            tool.setSingleLine();
+            tool.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tool.setPadding(dp(1),dp(9),dp(1),dp(9));
+            cell(tools, tool);
+        }
+        updateButtons();
+        CameraCharacteristics c = cameras.get(new Settings(prefs).camera);
+        Float maxZoom = c == null ? null : c.get(SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+        Range<Integer> ev = c == null ? null : c.get(CONTROL_AE_COMPENSATION_RANGE);
+        if (maxZoom != null && maxZoom > 1) slider("zoom", R.string.zoom, R.drawable.ic_zoom, 10, (int)(Math.min(10, maxZoom) * 10));
+        if (ev != null && !ev.getLower().equals(ev.getUpper())) slider("ev", R.string.exposure, R.drawable.ic_sun, ev.getLower(), ev.getUpper());
+
+        action = button("", R.drawable.ic_play, this::toggle);
+        action.setTextSize(17);
+        action.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob) -> centerIcon((TextView)v));
+        helper = text("", 14, muted);
+        helper.setLineSpacing(dp(2), 1);
+        helper.setTextSize(13);
+        add(helper, WRAP_CONTENT, 13);
+        pair = button(getString(R.string.pair_now), R.drawable.ic_lock, this::pair);
+        add(pair, 48, 10);
+    }
+
+    private void updateButtons() {
+        Settings s = new Settings(prefs);
+        lens.setText(cameraName(s.camera));
+        style(lens, R.drawable.ic_switchcam, foreground, panelColor, true);
+        replace(rotate, s.rotation + "°");
+        rotate.setContentDescription(getString(R.string.rotate) + " " + s.rotation);
+        style(rotate, R.drawable.ic_rotate, foreground, panelColor, true);
+        light.setText(s.autoTorch ? "Auto" : getString(R.string.torch));
+        CameraCharacteristics c = cameras.get(s.camera);
+        boolean flash = c != null && Boolean.TRUE.equals(c.get(FLASH_INFO_AVAILABLE))
+                && Integer.valueOf(LENS_FACING_BACK).equals(c.get(LENS_FACING));
+        highlight(light, R.drawable.ic_torch, flash && s.torch);
+        light.setAlpha(flash ? 1f : .45f);
+        highlight(mirror, R.drawable.ic_mirror, s.mirror);
+        highlight(mic, R.drawable.ic_mic, s.mic);
+    }
+    private void highlight(TextView t, int icon, boolean on) {
+        style(t, icon, on ? accent : foreground, on ? selected : panelColor, true);
+        t.setSelected(on);
+    }
+
+    private void refresh() {
+        if (advanced) return;
+        CameraService service = CameraService.instance;
+        boolean running = service != null;
+        int state = running ? service.state : CameraService.lastError == 0 ? R.string.off : CameraService.lastError;
+        boolean live = state == R.string.live;
+        replace(status, "●  " + getString(state));
+        status.setTextColor(live ? 0xff69e5b9 : state == R.string.camera_error ? 0xffffac99 : Color.WHITE);
+        Settings s = new Settings(prefs);
+        preview.setAlpha(live && prefs.getBoolean("preview", true) ? 1 : 0);
+        if (preview.getWidth() > 0) {
+            Matrix matrix = new Matrix();
+            int x = preview.getWidth()/2, y = preview.getHeight()/2;
+            if (s.rotation % 180 != 0) matrix.setScale((float)y/x, (float)y/x, x, y);
+            matrix.postRotate(s.rotation, x, y);
+            if (s.mirror) matrix.postScale(-1, 1, x, y);
+            preview.setTransform(matrix);
+        }
+        info.setTextColor(Color.WHITE);
+        replace(info, (live ? service.height : s.height) + "p   ·   " +
+                (live && service.fps > 0 ? service.fps : s.fps) + " fps   ·   " + s.bitrate/1000000 + " Mb/s");
+        if (action.isSelected() != running || action.length() == 0) {
+            action.setSelected(running);
+            action.setText(running ? R.string.stop : R.string.start);
+            style(action, running ? R.drawable.ic_stop : R.drawable.ic_play,
+                    running ? error : background, running ? stopFill : accent, false);
+            if (action.getWidth() > 0) centerIcon(action);
+        }
+        int mode = prefs.getInt("mode", 0);
+        pair.setVisibility(mode != 0 && state == R.string.waiting ? View.VISIBLE : View.GONE);
+        String hint = live ? getString(s.mic && service.micError ? R.string.mic_error : R.string.background)
+                : getString(mode == 0 ? R.string.usb_help : mode == 1 ? R.string.wifi_help : R.string.tether_help);
+        replace(helper, hint + (running && !service.address.isEmpty() ? "\n" + service.address : ""));
+    }
+
+    private static void replace(TextView view, String text) {
+        if (!text.contentEquals(view.getText())) view.setText(text);
+    }
+
+    private void slider(String key, int caption, int icon, int min, int max) {
+        boolean zoom = key.equals("zoom");
+        LinearLayout line = row(46, 4);
+        ImageView symbol = new ImageView(this);
+        symbol.setImageResource(icon);
+        symbol.setColorFilter(muted);
+        symbol.setContentDescription(getString(caption));
+        line.addView(symbol, dp(24), dp(24));
+        SeekBar seek = new SeekBar(this);
+        seek.setContentDescription(getString(caption));
+        seek.setMax(max-min);
+        int value = zoom ? Math.round(prefs.getFloat(key, 1)*10) : prefs.getInt(key, 0);
+        seek.setProgress(value-min);
+        cell(line, seek);
+        TextView number = text("", 14, foreground);
+        number.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        line.addView(number, dp(48), MATCH_PARENT);
+        number.setText(zoom ? (value/10f) + "×" : Integer.toString(value));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar,int progress,boolean user) {
+                int n = progress + min;
+                number.setText(zoom ? (n/10f) + "×" : Integer.toString(n));
+                if (user) {
+                    if (zoom) prefs.edit().putFloat(key, n/10f).apply();
+                    else prefs.edit().putInt(key,n).apply();
+                    changed(key);
+                }
+            }
+            public void onStartTrackingTouch(SeekBar b) {}
+            public void onStopTrackingTouch(SeekBar b) {}
+        });
+    }
+
+    private String cameraName(String id) {
+        CameraCharacteristics c = cameras.get(id);
+        Integer facing = c == null ? null : c.get(LENS_FACING);
+        return getString(facing == null || facing == LENS_FACING_BACK ? R.string.rear
+                : facing == LENS_FACING_FRONT ? R.string.front : R.string.other);
+    }
+    private void chooseLens() {
+        loadCameras();
+        List<String> ids = new ArrayList<>(cameras.keySet());
+        String[] labels = new String[ids.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = cameraName(ids.get(i)) + "  ·  " + ids.get(i);
+        new AlertDialog.Builder(this).setTitle(R.string.choose)
+                .setSingleChoiceItems(labels, ids.indexOf(new Settings(prefs).camera), (d, i) -> {
+                    d.dismiss();
+                    prefs.edit().putString("camera", ids.get(i)).remove("zoom").remove("ev").apply();
+                    changed("camera");
+                    show();
+                }).show();
+    }
+    private void chooseLight() {
+        if (light.getAlpha() < 1) { toast(R.string.no_flash); return; }
+        Settings s = new Settings(prefs);
+        String[] modes = {getString(R.string.always),getString(R.string.automatic),getString(R.string.never)};
+        new AlertDialog.Builder(this).setTitle(R.string.light_mode)
+                .setSingleChoiceItems(modes, !s.torch ? 2 : s.autoTorch ? 1 : 0, (d,i) -> {
+                    d.dismiss();
+                    prefs.edit().putBoolean("torch",i != 2).putBoolean("autoTorch",i == 1).apply();
+                    changed("torch");
+                    updateButtons();
+                }).show();
+    }
+
+    private void settings() {
+        section(R.string.theme);
+        int theme = prefs.getInt("theme",1);
+        TextView pick = button(getString(R.string.theme_select) + "    " + getString(Palette.LABELS[theme]),
+                R.drawable.ic_color, () -> {
+                    String[] labels = new String[Palette.LABELS.length];
+                    for (int i=0;i<labels.length;i++) labels[i]=getString(Palette.LABELS[i]);
+                    new AlertDialog.Builder(this).setTitle(R.string.theme_select)
+                            .setSingleChoiceItems(labels, theme, (dialog,i) -> {
+                                dialog.dismiss();
+                                prefs.edit().putInt("theme",i).apply();
+                                recreate();
+                            }).show();
+                });
+        pick.setGravity(Gravity.CENTER_VERTICAL);
+        pick.setPadding(dp(16),0,dp(16),0);
+        add(pick,54,8);
+        section(R.string.audio_video);
+        options(R.string.quality,R.drawable.ic_quality,"width",new int[]{640,1280,1920},1280,"p");
+        options(R.string.rate,R.drawable.ic_rate,"fps",new int[]{15,24,30},30," fps");
+        options(R.string.bitrate,R.drawable.ic_chart,"mbps",new int[]{1,2,4,6,8,12,16},6," Mb/s");
+        section(R.string.camera_controls);
+        option(R.string.focus,R.drawable.ic_lock,"lockFocus",false);
+        option(R.string.white,R.drawable.ic_sun,"lockWhiteBalance",false);
+        option(R.string.stable,R.drawable.ic_stabilize,"stabilization",false);
+        section(R.string.more);
+        option(R.string.preview,R.drawable.ic_eye,"preview",true);
+        option(R.string.power,R.drawable.ic_screen,"power",false);
+        add(text(getString(R.string.privacy),14,muted),WRAP_CONTENT,18);
+        add(button(getString(R.string.pair),R.drawable.ic_lock,() -> {
+            getSharedPreferences("pairing",0).edit().clear().apply();
+            changed("reset");
+            toast(R.string.close);
+        }),50,16);
+        add(button(getString(R.string.reset),R.drawable.ic_rotate,() -> {
+            prefs.edit().clear().apply();
+            loadCameras();
+            changed("reset");
+            recreate();
+        }),50,8);
+    }
+    private void section(int label) {
+        TextView heading = text(getString(label),14,accent);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        add(heading,24,16);
+    }
+    private void options(int title,int icon,String key,int[] values,int defaultValue,String unit) {
+        String[] names = new String[values.length];
+        int current = 0;
+        for (int i=0;i<values.length;i++) {
+            names[i] = (key.equals("width") ? values[i]*9/16 : values[i]) + unit;
+            if (values[i] == prefs.getInt(key,defaultValue)) current = i;
+        }
+        int selected = current;
+        TextView item = button(getString(title) + "    " + names[selected], icon, () ->
+                new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(names,selected,(d,i) -> {
+                    d.dismiss();
+                    put(key,values[i]);
+                    show();
+                }).show());
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setPadding(dp(16),0,dp(16),0);
+        add(item,54,10);
+    }
+    private void option(int title,int icon,String key,boolean defaultValue) {
+        Switch sw = new Switch(this);
+        sw.setText(title);
+        sw.setTextColor(foreground);
+        sw.setTextSize(14);
+        sw.setBackground(box(panelColor,16));
+        Drawable symbol = getDrawable(icon).mutate();
+        symbol.setTint(foreground);
+        sw.setCompoundDrawablesWithIntrinsicBounds(symbol,null,null,null);
+        sw.setCompoundDrawablePadding(dp(8));
+        sw.setPadding(dp(16),0,dp(12),0);
+        sw.setChecked(prefs.getBoolean(key,defaultValue));
+        sw.setOnCheckedChangeListener((v,b) -> { put(key,b); updatePower(); });
+        add(sw,54,10);
+    }
+    private void updatePower() {
+        if (prefs.getBoolean("power",false)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    private void put(String key, boolean value) { prefs.edit().putBoolean(key,value).apply(); changed(key); }
+    private void put(String key, int value) { prefs.edit().putInt(key,value).apply(); changed(key); }
+    private void changed(String key) {
+        CameraService current = CameraService.instance;
+        if (current != null) current.update(key);
+    }
+    private void pair() {
+        CameraService service = CameraService.instance;
+        String code = service == null ? null : service.manualCode();
+        if (code != null) new AlertDialog.Builder(this).setTitle(R.string.pair_now)
+                .setMessage(getString(R.string.manual) + "\n\n" + code)
+                .setPositiveButton(R.string.close,null).show();
+    }
+    private boolean allowed(String permission) {
+        return Build.VERSION.SDK_INT < 23 || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+    private void toggleMic() {
+        if (!allowed(Manifest.permission.RECORD_AUDIO)) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2);
+            return;
+        }
+        put("mic", !prefs.getBoolean("mic",false));
+        updateButtons();
+    }
+    private void toggle() {
+        Intent service = new Intent(this, CameraService.class);
+        if (CameraService.instance != null) { stopService(service); return; }
+        if (!allowed(Manifest.permission.CAMERA)) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS)
+                && !prefs.contains("asked")) {
+            prefs.edit().putBoolean("asked",true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 3);
+            return;
+        }
+        if (!allowed(Manifest.permission.RECORD_AUDIO)) {
+            prefs.edit().remove("mic").apply();
+            updateButtons();
+        }
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+        else startService(service);
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants) {
+        super.onRequestPermissionsResult(code,permissions,grants);
+        if (code == 3 || grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) {
+            if (code == 2) toggleMic();
+            else { loadCameras(); toggle(); }
+        } else toast(code == 1 ? R.string.camera_access : R.string.no_access);
+    }
+    private void toast(int id) { Toast.makeText(this,id,Toast.LENGTH_LONG).show(); }
+}
