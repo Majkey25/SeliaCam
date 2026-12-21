@@ -51,6 +51,15 @@ final class Link implements Closeable {
                 + pairing.pin + " " + pairing.token + "\n");
     }
 
+    // A name query never enters Handler.serve or requests camera/microphone access.
+    private void sendName(DataOutputStream output) throws IOException {
+        String name = context.getSharedPreferences("settings", 0).getString(CameraLabel.KEY, CameraLabel.DEFAULT);
+        if (!CameraLabel.valid(name)) name = CameraLabel.DEFAULT;
+        output.writeBytes("NAME " + android.util.Base64.encodeToString(
+                name.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP) + "\n");
+        output.flush();
+    }
+
     void start() {
         new Thread(() -> {
             try {
@@ -73,6 +82,10 @@ final class Link implements Closeable {
                         client.setSoTimeout(2500);
                         InputStream input = client.getInputStream();
                         int command = input.read();
+                        if (command == 'N') {
+                            sendName(new DataOutputStream(client.getOutputStream()));
+                            continue;
+                        }
                         if (command != 'S' && command != 'P' && command != 'W') continue;
                         DataOutputStream output = new DataOutputStream(client.getOutputStream());
                         if (network) {
@@ -125,17 +138,23 @@ final class Link implements Closeable {
         long deadline = SystemClock.elapsedRealtime() + 4000L;
         int first = input.read();
         if (first < 0) return false;
-        // '!' is outside the Base64 alphabet of persisted credentials.
+        // Both prefixes are outside the Base64 alphabet of persisted credentials.
+        boolean query = first == '?';
         boolean manual = first == '!';
         byte[] auth = new byte[manual ? 8 : 44];
         int used = 0;
-        if (!manual) auth[used++] = (byte)first;
+        if (!manual && !query) auth[used++] = (byte)first;
         while (used < auth.length) {
             int n = input.read(auth, used, auth.length - used);
             if (n <= 0 || SystemClock.elapsedRealtime() >= deadline) return false;
             used += n;
         }
-        if (!manual) return MessageDigest.isEqual(auth, pairing.token.getBytes(StandardCharsets.US_ASCII));
+        if (!manual) {
+            if (!MessageDigest.isEqual(auth, pairing.token.getBytes(StandardCharsets.US_ASCII))) return false;
+            if (!query) return true;
+            sendName(output);
+            return false;
+        }
         if (!closed && pairing.redeem(auth)) sendPair(output);
         return false;
     }

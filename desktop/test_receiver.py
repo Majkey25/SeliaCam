@@ -1,0 +1,94 @@
+"""Synthetic tests only. No system camera or audio device is opened."""
+import base64
+import socket
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch, MagicMock
+
+import av
+import numpy as np
+import seliacam as sc
+
+
+class ReceiverTest(unittest.TestCase):
+    def test_mobile_name(self):
+        for name in ("Studio", "Žlutý stůl", "HUAWEI YAL-L21"):
+            self.assertEqual(sc.label(b"NAME " + base64.b64encode(name.encode())), name)
+        for value in (b"USB", b"NAME %", b"NAME IA==", b"NAME YQpi"):
+            with self.assertRaises(ValueError):
+                sc.label(value)
+
+    def test_pairing(self):
+        pin = bytes(range(32))
+        token = base64.b64encode(pin[::-1])
+        address = "192.168.10.2"
+        response = b"PAIR " + address.encode() + b" " + base64.b64encode(pin) + b" " + token
+        self.assertEqual(sc.pairing(response, address, pin), (address, pin, token))
+        with self.assertRaises(ValueError):
+            sc.pairing(response, address, pin[::-1])
+        with self.assertRaises(ValueError):
+            sc.private("127.0.0.1")
+
+    def test_orientation(self):
+        raw = np.zeros((36, 64, 3), dtype=np.uint8)
+        raw[:12, :14] = (255, 0, 0)
+        frame = av.VideoFrame.from_ndarray(raw, format="rgb24")
+        for flags in range(8):
+            w, h = (36, 64) if flags & 1 else (64, 36)
+            image = sc.picture(frame, flags, w, h)
+            index = (flags & 3) ^ (1 if flags & 4 else 0)
+            x, y = ((2, 2), (-3, 2), (-3, -3), (2, -3))[index]
+            self.assertTrue(image.flags.c_contiguous)
+            self.assertEqual(image[y, x, 0], 255)
+        portrait = sc.picture(frame, 1, 64, 36)
+        self.assertFalse(portrait[:, :20].any())
+        self.assertTrue(portrait.any())
+
+    def test_bad_packet(self):
+        for size in (0, -3, -1922, 4194305):
+            left, right = socket.socketpair()
+            with left, right, self.assertRaises(ValueError):
+                right.sendall(sc.HEADER.pack(size, 0, 0))
+                next(sc.packets(left))
+
+    def test_linux_label_and_cleanup(self):
+        with patch.object(sys, "platform", "linux"), \
+             patch("subprocess.check_output", return_value="/dev/video22\n") as add, \
+             patch("subprocess.run") as remove:
+            with sc.output("Ž" * 30, None) as output:
+                self.assertEqual(output, ("v4l2loopback", "/dev/video22"))
+            self.assertEqual(add.call_args.args[0][-1], "Ž" * 15)
+            self.assertEqual(remove.call_args.args[0], ["v4l2loopback-ctl", "delete", "/dev/video22"])
+            with sc.output("Desk", "/dev/video9"):
+                pass
+            remove.assert_called_once()
+
+    def test_decode_to_virtual_sink(self):
+        encoder = av.CodecContext.create("libx264", "w")
+        encoder.width, encoder.height, encoder.pix_fmt = 320, 180, "yuv420p"
+        encoder.options = {"tune": "zerolatency", "preset": "ultrafast"}
+        from fractions import Fraction
+        encoder.time_base = Fraction(1, 30)
+        frame = av.VideoFrame.from_ndarray(np.full((180, 320, 3), 166, dtype=np.uint8), format="rgb24")
+        units = list(encoder.encode(frame)) + list(encoder.encode(None))
+        self.assertEqual(len(units), 1)
+        data = bytes(units[0])
+        left, right = socket.socketpair()
+        camera = MagicMock(width=320, height=180, device="synthetic")
+        args = SimpleNamespace(device=None, audio_output=None)
+        with left, right, patch.object(sys, "platform", "darwin"), patch.object(sc.pyvirtualcam, "Camera") as factory:
+            factory.return_value.__enter__.return_value = camera
+            right.sendall(sc.HEADER.pack(-2, 0, 0) + b"\0\0" + sc.HEADER.pack(len(data), 0, 0) + data)
+            right.shutdown(socket.SHUT_WR)
+            with self.assertRaises(EOFError):
+                sc.stream(left, "Desk", args)
+            self.assertEqual(right.recv(1), b"\1")
+            factory.assert_called_once_with(width=320, height=180, fps=30, backend="obs", device=None)
+            camera.send.assert_called_once()
+            self.assertLess(abs(camera.send.call_args.args[0].mean() - 166), 5)
+            factory.return_value.__exit__.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

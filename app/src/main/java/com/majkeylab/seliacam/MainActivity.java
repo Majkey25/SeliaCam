@@ -340,6 +340,7 @@ public final class MainActivity extends Activity {
         pair.setVisibility(mode != 0 && state == R.string.waiting ? View.VISIBLE : View.GONE);
         String hint = live ? getString(s.mic && service.micError ? R.string.mic_error : R.string.background)
                 : getString(mode == 0 ? R.string.usb_help : mode == 1 ? R.string.wifi_help : R.string.tether_help);
+        if (!live) hint = hint.replace("SeliaCam", prefs.getString(CameraLabel.KEY, CameraLabel.DEFAULT));
         replace(helper, hint + (running && !service.address.isEmpty() ? "\n" + service.address : ""));
     }
 
@@ -449,7 +450,52 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private void chooseName() {
+        String model = CameraLabel.model(Build.MANUFACTURER, Build.MODEL);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(22), dp(12), dp(22), 0);
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint(R.string.camera_label);
+        name.setText(prefs.getString(CameraLabel.KEY, CameraLabel.DEFAULT));
+        name.selectAll();
+        form.addView(name);
+        for (String value : new LinkedHashSet<>(Arrays.asList(model, CameraLabel.DEFAULT))) {
+            TextView preset = button(value, R.drawable.ic_camera, () -> {
+                name.setText(value);
+                name.selectAll();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT, dp(48));
+            lp.topMargin = dp(8);
+            form.addView(preset, lp);
+        }
+        TextView help = text(getString(R.string.name_help), 13, muted);
+        help.setPadding(0, dp(12), 0, dp(4));
+        form.addView(help);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.camera_label)
+                .setView(form).setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.save_name, null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String value = name.getText().toString().trim();
+            if (!CameraLabel.valid(value)) {
+                name.setError(getString(R.string.name_error));
+                return;
+            }
+            prefs.edit().putString(CameraLabel.KEY, value).apply();
+            dialog.dismiss();
+            show();
+        });
+    }
+
     private void settings() {
+        TextView label = button(getString(R.string.camera_label) + "    " +
+                prefs.getString(CameraLabel.KEY, CameraLabel.DEFAULT), R.drawable.ic_camera, this::chooseName);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setPadding(dp(16), 0, dp(16), 0);
+        add(label, 54, 16);
         section(R.string.theme);
         int theme = prefs.getInt("theme",1);
         TextView pick = button(getString(R.string.theme_select) + "    " + getString(Palette.LABELS[theme]),

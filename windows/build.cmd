@@ -9,6 +9,6 @@ set "out=%~dp0..\build\windows"
 call "%~dp0filter\build.cmd" "%out%" || exit /b 1
 call "%~dp0decoder\build.cmd" "%out%" || exit /b 1
 "%windir%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:x64 /r:System.Security.dll /out:"%out%\SeliaCam.exe" /win32icon:"%~dp0camera.ico" "%~dp0Receiver.cs" "%~dp0Audio.cs" "%~dp0Network.cs" "%~dp0CameraName.cs" || exit /b 1
-for %%f in (Install.cmd CameraName.cmd Uninstall.cmd) do copy /y "%~dp0%%f" "%out%\" >nul || exit /b 1
+for %%f in (Install.cmd SyncName.cmd Uninstall.cmd) do copy /y "%~dp0%%f" "%out%\" >nul || exit /b 1
 copy /y "%~dp0..\LICENSE" "%out%\" >nul || exit /b 1
 echo Built %out%

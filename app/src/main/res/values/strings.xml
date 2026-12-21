@@ -1,4 +1,8 @@
 <resources>
+    <string name="camera_label">Camera name</string>
+    <string name="save_name">Save</string>
+    <string name="name_error">Enter a visible name of up to 63 characters.</string>
+    <string name="name_help">Type a name or choose a preset. Reconnect and reopen your video app. Windows can also sync with SyncName.cmd. Linux uses the name for new virtual cameras. macOS shows OBS Virtual Camera.</string>
     <string name="starting">Starting…</string>
     <string name="waiting">Waiting for PC</string>
     <string name="connecting">Opening camera…</string>
@@ -44,8 +48,8 @@
     <string name="mic_error">Microphone unavailable</string>
     <string name="pair_now">Pair without ADB</string>
     <string name="tether">Tether</string>
-    <string name="tether_help">Enable USB tethering in Android. Pair using the SeliaCam tray menu on Windows.</string>
-    <string name="manual">In the SeliaCam tray menu choose manual pairing. Verify the fingerprint before confirming. The PIN expires in 2 minutes.</string>
+    <string name="tether_help">Enable USB tethering in Android and pair with the receiver on your computer.</string>
+    <string name="manual">Choose manual pairing on your computer. Verify the fingerprint before confirming. The PIN expires in 2 minutes.</string>
     <string name="no_access">Permission denied</string>
     <string name="preview">Show live preview</string>
     <string name="mic_short">Mic</string>

@@ -53,7 +53,7 @@ internal static class Network
     static string Line(Stream stream)
     {
         var line = new StringBuilder();
-        while (line.Length < 150) {
+        while (line.Length < 270) {
             int b = stream.ReadByte();
             if (b == 10) return line.ToString();
             if (b < 32 || b > 126) break;
@@ -127,40 +127,30 @@ internal static class Network
         }
     }
 
-    static string Devices(string command)
+    // Only select an already connected phone. Never enable TCP debugging or choose an emulator.
+    static string WirelessSerial()
     {
         using (var client = AdbServer()) {
             var stream = client.GetStream();
-            Adb(stream, command);
+            Adb(stream, "host:devices");
             var header = new byte[4];
             Read(stream, header, 4);
             var devices = new byte[Convert.ToUInt16(Encoding.ASCII.GetString(header), 16)];
             Read(stream, devices, devices.Length);
-            return Encoding.UTF8.GetString(devices);
+            string selected = null;
+            foreach (string row in Encoding.ASCII.GetString(devices).Split('\n')) {
+                string[] fields = row.Split('\t');
+                if (fields.Length != 2 || fields[1] != "device") continue;
+                string serial = fields[0];
+                var parts = serial.Split(':');
+                if (!Regex.IsMatch(serial, @"^[\w.-]+\._adb-tls-connect\._tcp\.?$")
+                        && !(parts.Length == 2 && PrivateIPv4(parts[0]) && Regex.IsMatch(parts[1], "^[0-9]{1,5}$"))) continue;
+                if (selected != null) throw new IOException("Multiple wireless ADB devices");
+                selected = serial;
+            }
+            if (selected == null) throw new IOException("No wireless ADB phone");
+            return selected;
         }
-    }
-
-    public static string PhoneModel()
-    {
-        return CameraName.Model(Devices("host:devices-l"));
-    }
-
-    // Only select an already connected phone. Never enable TCP debugging or choose an emulator.
-    static string WirelessSerial()
-    {
-        string selected = null;
-        foreach (string row in Devices("host:devices").Split('\n')) {
-            string[] fields = row.Split('\t');
-            if (fields.Length != 2 || fields[1] != "device") continue;
-            string serial = fields[0];
-            var parts = serial.Split(':');
-            if (!Regex.IsMatch(serial, @"^[\w.-]+\._adb-tls-connect\._tcp\.?$")
-                    && !(parts.Length == 2 && PrivateIPv4(parts[0]) && Regex.IsMatch(parts[1], "^[0-9]{1,5}$"))) continue;
-            if (selected != null) throw new IOException("Multiple wireless ADB devices");
-            selected = serial;
-        }
-        if (selected == null) throw new IOException("No wireless ADB phone");
-        return selected;
     }
 
     static bool ValidPair(string[] fields)
@@ -182,10 +172,46 @@ internal static class Network
         Receiver.status = "Phone paired";
     }
 
+    static void UsbName(string transport)
+    {
+        using (var client = AdbServer()) {
+            var stream = client.GetStream();
+            Adb(stream, transport);
+            Adb(stream, "localabstract:com.majkeylab.seliacam.v1");
+            Send(stream, "N");
+            CameraName.Apply(Line(stream));
+        }
+    }
+
+    static void WifiName(string[] fields)
+    {
+        WithPhone(fields[1], fields[2], tls => {
+            Send(tls, "?" + fields[3]);
+            CameraName.Apply(Line(tls));
+        });
+    }
+
+    // Only metadata requests. Never fall through to video on an older phone.
+    public static bool SyncName()
+    {
+        try {
+            UsbName(wirelessAdb ? "host:transport:" + WirelessSerial() : "host:transport-usb");
+            return true;
+        } catch (Exception) {
+            try {
+                string[] fields = PairedPhone();
+                if (fields == null) return false;
+                WifiName(fields);
+                return true;
+            } catch (Exception) { return false; }
+        }
+    }
+
     public static bool Usb(bool pairOnly)
     {
         bool remote = wirelessAdb && !pairOnly;
         string transport = remote ? "host:transport:" + WirelessSerial() : "host:transport-usb";
+        try { UsbName(transport); } catch (Exception) { /* Version 1.0 has no name endpoint. */ }
         using (var client = AdbServer()) {
             var stream = client.GetStream();
             Adb(stream, transport);
@@ -222,15 +248,22 @@ internal static class Network
         return fingerprint;
     }
 
-    public static void Wifi()
+    static string[] PairedPhone()
     {
         string[] fields;
         lock (PairLock) {
-            if (!File.Exists(PairFile)) return;
+            if (!File.Exists(PairFile)) return null;
             fields = Encoding.ASCII.GetString(ProtectedData.Unprotect(File.ReadAllBytes(PairFile),
                 null, DataProtectionScope.CurrentUser)).Split(' ');
         }
-        if (!ValidPair(fields)) return;
+        return ValidPair(fields) ? fields : null;
+    }
+
+    public static void Wifi()
+    {
+        string[] fields = PairedPhone();
+        if (fields == null) return;
+        try { WifiName(fields); } catch (Exception) { /* Keep older senders compatible. */ }
         WithPhone(fields[1], fields[2], tls => {
             Send(tls, fields[3]);
             string reply = Line(tls);

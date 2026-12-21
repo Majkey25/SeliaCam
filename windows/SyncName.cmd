@@ -6,4 +6,4 @@ if not exist "%receiver%" (
     pause
     exit /b 1
 )
-start "" "%receiver%" --name
+start "" "%receiver%" --sync-name

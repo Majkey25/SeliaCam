@@ -2,11 +2,13 @@
 setlocal
 cd /d "%~dp0.."
 if not exist build\tests mkdir build\tests
+javac -d build\tests app\src\main\java\com\majkeylab\seliacam\CameraLabel.java tests\CameraLabelTest.java || exit /b 1
+java -cp build\tests com.majkeylab.seliacam.CameraLabelTest || exit /b 1
 javac -d build\tests app\src\main\java\com\majkeylab\seliacam\CaptureAvc.java tests\CaptureAvcTest.java || exit /b 1
 java -cp build\tests com.majkeylab.seliacam.CaptureAvcTest || exit /b 1
 javac -cp "%ANDROID_HOME%\platforms\android-36\android.jar" -d build\tests app\src\main\java\com\majkeylab\seliacam\LensChoice.java tests\LensChoiceTest.java || exit /b 1
 java -cp build\tests com.majkeylab.seliacam.LensChoiceTest || exit /b 1
-"%windir%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /main:CameraNameTest /platform:x64 /r:System.Security.dll /out:build\tests\CameraNameTest.exe tests\CameraNameTest.cs windows\CameraName.cs windows\Network.cs windows\Receiver.cs windows\Audio.cs || exit /b 1
+"%windir%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /main:CameraNameTest /platform:x64 /r:System.Security.dll /out:build\tests\CameraNameTest.exe tests\CameraNameTest.cs windows\CameraName.cs || exit /b 1
 build\tests\CameraNameTest.exe || exit /b 1
 set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
 if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" (

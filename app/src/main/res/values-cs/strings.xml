@@ -1,4 +1,8 @@
 <resources>
+    <string name="camera_label">Název kamery</string>
+    <string name="save_name">Uložit</string>
+    <string name="name_error">Zadej viditelný název o délce nejvýše 63 znaků.</string>
+    <string name="name_help">Napiš název nebo vyber předvolbu. Znovu se připoj a otevři aplikaci pro hovory. Ve Windows lze název načíst i přes SyncName.cmd. Linux ho použije pro novou virtuální kameru. macOS zobrazuje OBS Virtual Camera.</string>
     <string name="starting">Spouštím…</string>
     <string name="waiting">Čekám na počítač</string>
     <string name="connecting">Zapínám kameru…</string>
@@ -44,7 +48,7 @@
     <string name="mic_error">Mikrofon není dostupný</string>
     <string name="pair_now">Párovat bez ADB</string>
     <string name="tether">Sdílení</string>
-    <string name="tether_help">Zapni v Androidu sdílení připojení přes USB. Spáruj zařízení v nabídce SeliaCam ve Windows.</string>
+    <string name="tether_help">Zapni v Androidu sdílení připojení přes USB a spáruj telefon s přijímačem v počítači.</string>
     <string name="manual">V nabídce SeliaCam na PC vyber ruční párování. Před potvrzením zkontroluj otisk. PIN platí 2 minuty.</string>
     <string name="no_access">Chybí oprávnění</string>
     <string name="preview">Zobrazovat náhled</string>
