@@ -340,7 +340,6 @@ public final class MainActivity extends Activity {
         pair.setVisibility(mode != 0 && state == R.string.waiting ? View.VISIBLE : View.GONE);
         String hint = live ? getString(s.mic && service.micError ? R.string.mic_error : R.string.background)
                 : getString(mode == 0 ? R.string.usb_help : mode == 1 ? R.string.wifi_help : R.string.tether_help);
-        if (!live) hint = hint.replace("SeliaCam", prefs.getString(CameraLabel.KEY, CameraLabel.DEFAULT));
         replace(helper, hint + (running && !service.address.isEmpty() ? "\n" + service.address : ""));
     }
 

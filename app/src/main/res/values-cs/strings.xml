@@ -15,8 +15,8 @@
     <string name="usb_error">USB není dostupné. Zkus to znovu.</string>
     <string name="camera_error">Kamera není dostupná. Zavři ostatní aplikace s kamerou.</string>
     <string name="camera_access">Povol přístup ke kameře v nastavení aplikace.</string>
-    <string name="usb_help">Připoj datový kabel a povol ladění USB. V aplikaci na PC vyber SeliaCam.</string>
-    <string name="wifi_help">Při prvním použití nebo změně IP připoj USB a vyber SeliaCam na PC. Jakmile uvidíš obraz, kabel odpoj.</string>
+    <string name="usb_help">Připoj datový kabel a povol ladění USB. Vyber kameru ve videohovoru. Na Linuxu a Macu nejprve spusť přijímač.</string>
+    <string name="wifi_help">Spáruj zařízení níže nebo pro první připojení použij USB. Spusť přijímač v počítači. Jakmile uvidíš obraz, kabel odpoj.</string>
     <string name="rear">Zadní</string>
     <string name="front">Přední</string>
     <string name="other">Externí</string>
@@ -49,7 +49,7 @@
     <string name="pair_now">Párovat bez ADB</string>
     <string name="tether">Sdílení</string>
     <string name="tether_help">Zapni v Androidu sdílení připojení přes USB a spáruj telefon s přijímačem v počítači.</string>
-    <string name="manual">V nabídce SeliaCam na PC vyber ruční párování. Před potvrzením zkontroluj otisk. PIN platí 2 minuty.</string>
+    <string name="manual">V počítači zvol ruční párování. Před potvrzením zkontroluj otisk. PIN platí 2 minuty.</string>
     <string name="no_access">Chybí oprávnění</string>
     <string name="preview">Zobrazovat náhled</string>
     <string name="mic_short">Zvuk</string>

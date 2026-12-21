@@ -172,14 +172,20 @@ internal static class Network
         Receiver.status = "Phone paired";
     }
 
-    static void UsbName(string transport)
+    static bool UsbName(string transport)
     {
-        using (var client = AdbServer()) {
+        TcpClient client;
+        try { client = AdbServer(); }
+        catch (IOException) { return false; }
+        catch (SocketException) { return false; }
+        using (client) {
             var stream = client.GetStream();
-            Adb(stream, transport);
+            try { Adb(stream, transport); }
+            catch (IOException) { return false; }
             Adb(stream, "localabstract:com.majkeylab.seliacam.v1");
             Send(stream, "N");
             CameraName.Apply(Line(stream));
+            return true;
         }
     }
 
@@ -195,16 +201,13 @@ internal static class Network
     public static bool SyncName()
     {
         try {
-            UsbName(wirelessAdb ? "host:transport:" + WirelessSerial() : "host:transport-usb");
+            if (UsbName(wirelessAdb ? "host:transport:" + WirelessSerial() : "host:transport-usb")) return true;
+            if (wirelessAdb) return false;
+            string[] fields = PairedPhone();
+            if (fields == null) return false;
+            WifiName(fields);
             return true;
-        } catch (Exception) {
-            try {
-                string[] fields = PairedPhone();
-                if (fields == null) return false;
-                WifiName(fields);
-                return true;
-            } catch (Exception) { return false; }
-        }
+        } catch (Exception) { return false; }
     }
 
     public static bool Usb(bool pairOnly)
@@ -263,7 +266,10 @@ internal static class Network
     {
         string[] fields = PairedPhone();
         if (fields == null) return;
-        try { WifiName(fields); } catch (Exception) { /* Keep older senders compatible. */ }
+        try { WifiName(fields); }
+        catch (EndOfStreamException) { /* Older phones close unknown requests. */ }
+        catch (InvalidDataException) { }
+        catch (UnauthorizedAccessException) { /* Video remains available with a read-only registry. */ }
         WithPhone(fields[1], fields[2], tls => {
             Send(tls, fields[3]);
             string reply = Line(tls);

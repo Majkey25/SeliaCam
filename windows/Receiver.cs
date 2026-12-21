@@ -138,9 +138,9 @@ internal static class Receiver
         Quit.Set();
     }
 
-    static void ShowSyncResult()
+    static void ShowSyncResult(bool success)
     {
-        MessageBox.Show(Network.SyncName()
+        MessageBox.Show(success
             ? "Camera name updated. Reopen your video app to refresh its camera list."
             : "Enable SeliaCam 1.1 or later on your phone. Close video apps and check your connection.",
             "SeliaCam");
@@ -151,7 +151,7 @@ internal static class Receiver
     {
         Application.EnableVisualStyles();
         if (Array.IndexOf(args, "--sync-name") >= 0) {
-            ShowSyncResult();
+            ShowSyncResult(Network.SyncName());
             return;
         }
         bool auto = Array.IndexOf(args, "--auto") >= 0;
@@ -167,9 +167,13 @@ internal static class Receiver
                 icon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 icon.Text = "SeliaCam";
                 menu.Items.Add("SeliaCam").Enabled = false;
-                menu.Items.Add("Sync camera name", null, (s, e) => {
+                menu.Items.Add("Sync camera name", null, async (s, e) => {
+                    if (usingMenu) return;
                     usingMenu = true;
-                    try { ShowSyncResult(); } finally { usingMenu = false; }
+                    try {
+                        bool ok = await System.Threading.Tasks.Task.Run(() => Network.SyncName());
+                        if (!Quit.WaitOne(0)) ShowSyncResult(ok);
+                    } finally { usingMenu = false; }
                 });
                 menu.Items.Add("Pair Wi-Fi via USB", null, (s, e) => pairRequested = true);
                 menu.Items.Add("Pair manually", null, (s, e) => {

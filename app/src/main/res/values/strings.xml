@@ -15,8 +15,8 @@
     <string name="usb_error">USB unavailable. Try again.</string>
     <string name="camera_error">Camera unavailable. Close other camera apps.</string>
     <string name="camera_access">Allow access to the camera in app settings.</string>
-    <string name="usb_help">Connect a USB data cable and allow USB debugging. Select SeliaCam in your PC app.</string>
-    <string name="wifi_help">First use or new IP? Connect USB and open SeliaCam in your PC app. Unplug once live.</string>
+    <string name="usb_help">Connect a data cable and allow USB debugging. Select the camera in your video app. On Linux and Mac, start the receiver first.</string>
+    <string name="wifi_help">Pair below or connect USB for the first session. Start the receiver on your computer. Unplug once live.</string>
     <string name="rear">Rear</string>
     <string name="front">Front</string>
     <string name="other">External</string>
