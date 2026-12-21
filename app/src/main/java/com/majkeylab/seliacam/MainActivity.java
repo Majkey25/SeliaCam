@@ -25,6 +25,9 @@ public final class MainActivity extends Activity {
     private LinearLayout page;
     private TextView status, info, action, helper, pair, lens, light, mirror, mic, rotate;
     private TextureView preview;
+    private View idleArt;
+    private final Matrix transform = new Matrix();
+    private final Matrix previousTransform = new Matrix();
     private Surface surface;
     private boolean advanced;
     private final Runnable ticker = new Runnable() {
@@ -215,8 +218,10 @@ public final class MainActivity extends Activity {
         panel.setBackground(box(0xff14201f, 20));
         panel.setClipToOutline(true);
         add(panel, width * 9 / 16, 14);
-        panel.addView(new Viewfinder(this), MATCH_PARENT, MATCH_PARENT);
+        idleArt = new Viewfinder(this);
+        panel.addView(idleArt, MATCH_PARENT, MATCH_PARENT);
         preview = new TextureView(this);
+        preview.setOpaque(false);
         preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             Surface target;
             public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
@@ -319,15 +324,10 @@ public final class MainActivity extends Activity {
         replace(status, "●  " + getString(state));
         status.setTextColor(live ? 0xff69e5b9 : state == R.string.camera_error ? 0xffffac99 : Color.WHITE);
         Settings s = new Settings(prefs);
-        preview.setAlpha(live && prefs.getBoolean("preview", true) ? 1 : 0);
-        if (live && preview.getWidth() > 0) {
-            Matrix matrix = new Matrix();
-            int x = preview.getWidth()/2, y = preview.getHeight()/2;
-            if (s.rotation % 180 != 0) matrix.setScale((float)y/x, (float)y/x, x, y);
-            matrix.postRotate(s.rotation, x, y);
-            if (s.mirror) matrix.postScale(-1, 1, x, y);
-            preview.setTransform(matrix);
-        }
+        boolean visible = live && prefs.getBoolean("preview", true);
+        if (visible) fitPreview(s, service.width, service.height);
+        preview.setAlpha(visible ? 1 : 0);
+        idleArt.setVisibility(visible ? View.INVISIBLE : View.VISIBLE);
         info.setTextColor(Color.WHITE);
         replace(info, (live ? service.height : s.height) + "p   ·   " +
                 (live && service.fps > 0 ? service.fps : s.fps) + " fps   ·   " + s.bitrate/1000000 + " Mb/s");
@@ -343,6 +343,26 @@ public final class MainActivity extends Activity {
         String hint = live ? getString(s.mic && service.micError ? R.string.mic_error : R.string.background)
                 : getString(mode == 0 ? R.string.usb_help : mode == 1 ? R.string.wifi_help : R.string.tether_help);
         replace(helper, hint + (running && !service.address.isEmpty() ? "\n" + service.address : ""));
+    }
+
+    // TextureView pre-rotates the sensor and mirrors selfie cameras, then stretches
+    // that buffer to the view. Undo those steps before applying the PC transform.
+    private void fitPreview(Settings s, int w, int h) {
+        float vw = preview.getWidth(), vh = preview.getHeight();
+        if (vw == 0 || vh == 0 || w == 0 || h == 0) return;
+        CameraCharacteristics camera = cameras.get(s.camera);
+        if (camera == null) return;
+        Integer angle = camera.get(SENSOR_ORIENTATION);
+        int sensor = angle == null ? 0 : angle;
+        boolean front = Integer.valueOf(LENS_FACING_FRONT).equals(camera.get(LENS_FACING));
+        boolean swap = sensor % 180 != 0;
+        float scale = s.rotation % 180 == 0 ? Math.min(vw/w, vh/h) : Math.min(vw/h, vh/w);
+        float x = vw / 2, y = vh / 2;
+        transform.setScale((front ? -1 : 1) * (swap ? h : w) * scale / vw,
+                (swap ? w : h) * scale / vh, x, y);
+        transform.postRotate(s.rotation - sensor, x, y);
+        if (s.mirror) transform.postScale(-1, 1, x, y);
+        if (!transform.equals(preview.getTransform(previousTransform))) preview.setTransform(transform);
     }
 
     private static void replace(TextView view, String text) {
@@ -391,12 +411,28 @@ public final class MainActivity extends Activity {
     private void chooseLens() {
         loadCameras();
         List<String> ids = new ArrayList<>(cameras.keySet());
-        String[] labels = new String[ids.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = cameraName(ids.get(i)) + "  ·  " + ids.get(i);
+        LensChoice[] presets = {LensChoice.best(cameras, false), LensChoice.best(cameras, true)};
+        int extra = presets[0] == null || presets[1] == null ? 0 : 2;
+        String[] labels = new String[ids.size()+extra];
+        for (int i = 0; i < extra; i++) {
+            LensChoice c = presets[i];
+            labels[i] = getString(R.string.lens_preset, getString(i == 0 ? R.string.best_quality : R.string.highest_fps),
+                    cameraName(c.id), c.id, c.height, c.fps);
+        }
+        for (int i = 0; i < ids.size(); i++) labels[i+extra] = cameraName(ids.get(i)) + "  ·  " + ids.get(i);
+        int current = ids.indexOf(new Settings(prefs).camera) + extra;
+        if (extra > 0) current = prefs.getInt("preset",current);
         new AlertDialog.Builder(this).setTitle(R.string.choose)
-                .setSingleChoiceItems(labels, ids.indexOf(new Settings(prefs).camera), (d, i) -> {
+                .setSingleChoiceItems(labels, current, (d, i) -> {
                     d.dismiss();
-                    prefs.edit().putString("camera", ids.get(i)).remove("zoom").remove("ev").apply();
+                    SharedPreferences.Editor edit = prefs.edit().remove("zoom").remove("ev");
+                    if (i < extra) {
+                        LensChoice c = presets[i];
+                        edit.putString("camera", c.id).putInt("preset", i)
+                                .putInt("width", c.width).putInt("height", c.height)
+                                .putInt("fps", c.fps).putInt("mbps", c.mbps);
+                    } else edit.putString("camera", ids.get(i-extra)).remove("preset");
+                    edit.apply();
                     changed("camera");
                     show();
                 }).show();
@@ -462,16 +498,21 @@ public final class MainActivity extends Activity {
     }
     private void options(int title,int icon,String key,int[] values,int defaultValue,String unit) {
         String[] names = new String[values.length];
-        int current = 0;
+        int current = -1;
         for (int i=0;i<values.length;i++) {
             names[i] = (key.equals("width") ? values[i]*9/16 : values[i]) + unit;
             if (values[i] == prefs.getInt(key,defaultValue)) current = i;
         }
         int selected = current;
-        TextView item = button(getString(title) + "    " + names[selected], icon, () ->
+        String value = selected < 0 || (key.equals("width") && prefs.contains("height"))
+                ? new Settings(prefs).height + "p" : names[selected];
+        TextView item = button(getString(title) + "    " + value, icon, () ->
                 new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(names,selected,(d,i) -> {
                     d.dismiss();
-                    put(key,values[i]);
+                    SharedPreferences.Editor edit = prefs.edit().remove("preset");
+                    if (key.equals("width")) edit.remove("height");
+                    edit.putInt(key,values[i]).apply();
+                    changed(key);
                     show();
                 }).show());
         item.setGravity(Gravity.CENTER_VERTICAL);

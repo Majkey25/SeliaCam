@@ -116,8 +116,7 @@ final class Capture implements AutoCloseable {
     }
 
     private int distance(Size s) {
-        return Math.abs(s.getWidth() - settings.width)
-                + Math.abs(9 * s.getWidth() - 16 * s.getHeight());
+        return Math.abs(s.getWidth() - settings.width) + Math.abs(s.getHeight() - settings.height);
     }
 
     private final CameraDevice.StateCallback devices = new CameraDevice.StateCallback() {

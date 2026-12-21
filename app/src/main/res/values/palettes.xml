@@ -1,5 +1,5 @@
 <resources>
-    <color name="brand_ink">#0A2827</color>
+    <color name="brand_ink">#086353</color>
     <item type="drawable" name="launcher">@drawable/brand_legacy</item>
     <string name="amoled" translatable="false">AMOLED</string>
     <string name="material" translatable="false">Material</string>

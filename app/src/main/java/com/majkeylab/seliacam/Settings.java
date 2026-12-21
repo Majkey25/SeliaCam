@@ -11,7 +11,7 @@ final class Settings {
     Settings(SharedPreferences p) {
         camera = p.getString("camera", "0");
         width = p.getInt("width", 1280);
-        height = width * 9 / 16;
+        height = p.getInt("height", width * 9 / 16);
         fps = p.getInt("fps", 30);
         bitrate = p.getInt("mbps", 6) * 1000000;
         ev = p.getInt("ev", 0);
