@@ -673,7 +673,13 @@ LSTATUS registration(const Device& device, LPCWSTR file) {
     if (!error) error = setText(dll, nullptr, file);
     if (!error) error = setText(dll, L"ThreadingModel", L"Both");
     if (!error) error = setText(instance, L"CLSID", id);
-    if (!error) error = setText(instance, L"FriendlyName", device.name);
+    // Preserve this user's camera label when they install an update.
+    wchar_t current[64]{};
+    DWORD bytes = sizeof(current);
+    if (!error && (device.id != videoDevice.id ||
+        RegGetValueW(HKEY_CURRENT_USER, instance, L"FriendlyName", RRF_RT_REG_SZ,
+                     nullptr, current, &bytes) != ERROR_SUCCESS || !*current))
+        error = setText(instance, L"FriendlyName", device.name);
     return error;
 }
 } // namespace selia

@@ -127,30 +127,40 @@ internal static class Network
         }
     }
 
-    // Only select an already connected phone. Never enable TCP debugging or choose an emulator.
-    static string WirelessSerial()
+    static string Devices(string command)
     {
         using (var client = AdbServer()) {
             var stream = client.GetStream();
-            Adb(stream, "host:devices");
+            Adb(stream, command);
             var header = new byte[4];
             Read(stream, header, 4);
             var devices = new byte[Convert.ToUInt16(Encoding.ASCII.GetString(header), 16)];
             Read(stream, devices, devices.Length);
-            string selected = null;
-            foreach (string row in Encoding.ASCII.GetString(devices).Split('\n')) {
-                string[] fields = row.Split('\t');
-                if (fields.Length != 2 || fields[1] != "device") continue;
-                string serial = fields[0];
-                var parts = serial.Split(':');
-                if (!Regex.IsMatch(serial, @"^[\w.-]+\._adb-tls-connect\._tcp\.?$")
-                        && !(parts.Length == 2 && PrivateIPv4(parts[0]) && Regex.IsMatch(parts[1], "^[0-9]{1,5}$"))) continue;
-                if (selected != null) throw new IOException("Multiple wireless ADB devices");
-                selected = serial;
-            }
-            if (selected == null) throw new IOException("No wireless ADB phone");
-            return selected;
+            return Encoding.UTF8.GetString(devices);
         }
+    }
+
+    public static string PhoneModel()
+    {
+        return CameraName.Model(Devices("host:devices-l"));
+    }
+
+    // Only select an already connected phone. Never enable TCP debugging or choose an emulator.
+    static string WirelessSerial()
+    {
+        string selected = null;
+        foreach (string row in Devices("host:devices").Split('\n')) {
+            string[] fields = row.Split('\t');
+            if (fields.Length != 2 || fields[1] != "device") continue;
+            string serial = fields[0];
+            var parts = serial.Split(':');
+            if (!Regex.IsMatch(serial, @"^[\w.-]+\._adb-tls-connect\._tcp\.?$")
+                    && !(parts.Length == 2 && PrivateIPv4(parts[0]) && Regex.IsMatch(parts[1], "^[0-9]{1,5}$"))) continue;
+            if (selected != null) throw new IOException("Multiple wireless ADB devices");
+            selected = serial;
+        }
+        if (selected == null) throw new IOException("No wireless ADB phone");
+        return selected;
     }
 
     static bool ValidPair(string[] fields)

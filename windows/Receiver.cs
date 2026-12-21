@@ -141,6 +141,11 @@ internal static class Receiver
     [STAThread]
     static void Main(string[] args)
     {
+        Application.EnableVisualStyles();
+        if (Array.IndexOf(args, "--name") >= 0) {
+            CameraName.Show();
+            return;
+        }
         bool auto = Array.IndexOf(args, "--auto") >= 0;
         bool first;
         using (var single = new Mutex(true, @"Local\SeliaCam.Receiver.v1", out first)) {
@@ -154,6 +159,10 @@ internal static class Receiver
                 icon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 icon.Text = "SeliaCam";
                 menu.Items.Add("SeliaCam").Enabled = false;
+                menu.Items.Add("Camera name...", null, (s, e) => {
+                    usingMenu = true;
+                    try { CameraName.Show(); } finally { usingMenu = false; }
+                });
                 menu.Items.Add("Pair Wi-Fi via USB", null, (s, e) => pairRequested = true);
                 menu.Items.Add("Pair manually", null, (s, e) => {
                     usingMenu = true;
