@@ -55,8 +55,18 @@ Video stays on the cable or local network. No account is needed. The microphone 
 
 1. Extract the Windows zip and run `Install.cmd` as your usual user. This registers a DirectShow camera and audio source for your account. The Windows binaries are not Authenticode signed.
 2. For USB, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) if needed. The installer finds ADB on PATH or in the standard Android SDK location. Enable USB debugging, connect a data cable and authorize only a computer you trust. Use one connected USB phone.
-3. Select **SeliaCam** in your video app. Choose it separately in each app. For example, in Brave open `brave://settings/content/camera`. The first picture can take a few seconds. Mount the phone horizontally or use the rotation control.
-4. Windows reads your camera name on connection. To update the list before a call, close video clients, enable SeliaCam on the phone and run `SyncName.cmd` or choose **Sync camera name** from the tray. This reads the label without opening video or audio. Restart any apps that cached the old name. The audio source stays **SeliaCam Audio**.
+3. Optionally run `AutoName.cmd` and press **L** to sync the camera name at login or **S** to start syncing now. Open SeliaCam on the phone and save a name. The Windows list updates within a few seconds. Press **O** in the same script to turn off automatic sync and remove the login entry.
+4. Choose **SeliaCam** or the saved name in your video app. The first picture can take a few seconds. Mount the phone horizontally or use the rotation control.
+
+### Choose the camera in Windows
+
+Windows 11 has [settings for individual cameras](https://support.microsoft.com/en-au/windows/hardware/camera/manage-cameras-with-camera-settings-in-windows-11). It has [no single default camera selector for all apps](https://learn.microsoft.com/en-us/answers/questions/4001151/how-to-change-camera). SeliaCam registers a per-user DirectShow source. It can appear in compatible 64-bit apps even when **Settings → Bluetooth & devices → Cameras** does not list it.
+
+In Brave, open `brave://settings/content/camera` and select the name saved on Android. A meeting site can remember a separate choice. If an app still shows the previous name, fully quit and reopen it, then select the camera again. The audio source stays **SeliaCam Audio**.
+
+Automatic sync uses a separate USB connection that reads only the name. It needs one authorized USB phone with SeliaCam 1.2 open or the webcam enabled. It can start the configured ADB server once at launch. It never requests video or sound. The optional login entry applies to your Windows account only. The installer preserves this choice on upgrade.
+
+For a one-time update, run `SyncName.cmd` or choose **Sync camera name** in the tray. With version 1.1 phones or paired network connections, enable the webcam on Android and end any active call first. The receiver also reads the name when you connect for video.
 
 The Windows helper normally launches with the video source and exits after a few seconds without viewers. If a restrictive app prevents launch, start `%LOCALAPPDATA%\SeliaCam\SeliaCam.exe` manually before opening the camera. The icon in the notification area shows the connection and frame rate.
 
@@ -96,9 +106,11 @@ Use JDK 17, Android SDK 36 and the included Gradle wrapper. Build a debug APK wi
 
 On Windows, install the Visual Studio C++ desktop build tools, Windows SDK and .NET Framework 4.8. Run `windows\build.cmd` from the repository root. The output is in `build\windows`. The client uses Windows components at runtime. FFmpeg and Python 3 are needed only for the synthetic decoder tests.
 
-Run `tests\verify.cmd` after building. It checks H.264 packet handling, both DirectShow filters, audio buffering, frame conversion, stale frame handling and decoded pixels at three resolutions. The tests use synthetic data. They do not register devices or open the phone camera.
+Run `tests\verify.cmd` to rebuild Windows components and check USB name requests, expired video demand, H.264 packet handling, both DirectShow filters, audio buffering, frame conversion, stale frame handling and decoded pixels at three resolutions. The tests use synthetic data. They do not register devices or open the phone camera.
 
-The [portable receiver tests](https://github.com/Majkey25/SeliaCam/actions/workflows/receiver.yml) run on Ubuntu and macOS with a synthetic H.264 source and simulated virtual camera. They check decoding, orientation, packet limits, pairing, name parsing and cleanup. Native OBS and v4l2loopback output still need hardware testing. Version 1.1 camera naming was verified on a Huawei YAL-L21 with Windows 11 by reading the DirectShow device list without opening a camera.
+The [portable receiver tests](https://github.com/Majkey25/SeliaCam/actions/workflows/receiver.yml) run on Ubuntu and macOS with a synthetic H.264 source and simulated virtual camera. They check decoding, orientation, stalled reads, packet limits, pairing, name parsing and cleanup. Native OBS and v4l2loopback output still need hardware testing.
+
+For 1.2, we switched between **SeliaCam** and **HUAWEI YAL-L21** on a Huawei running Android 10 with the camera off. Windows 11 reported both changes in the DirectShow device list without a manual sync.
 
 The first release was tested with a Huawei YAL-L21 on Android 10 and Windows 11 x64. Live checks covered USB video and sound in FFmpeg, USB video in Chromium, TLS Wi-Fi video, background capture, and rear torch state while streaming. USB tethering, wireless ADB and Android 5 hardware still need real-device testing.
 

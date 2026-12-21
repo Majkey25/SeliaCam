@@ -13,6 +13,8 @@ internal static class CameraNameTest
     {
         Check(CameraName.Valid("St\u016fl \u2013 Studio \ud83c\udfa5"));
         Check(CameraName.Valid(new string('x', 63)));
+        Check(CameraName.Valid(new string('x', 61) + "\ud83c\udfa5"));
+        Check(!CameraName.Valid(new string('x', 62) + "\ud83c\udfa5"));
         Check(CameraName.Valid("\ud83d\udc68\u200d\ud83d\udcbb Desk"));
         Check(!CameraName.Valid("\u200d"));
         foreach (var bad in new[] { null, " ", "a\nb", "a\u0000b", "a\u202eb", "\ud800", new string('x',64) })

@@ -149,7 +149,7 @@ def connect(args):
             yield name, sock
 
 
-def packets(sock):
+def packets(sock, video_deadline):
     # Keep both TLS directions on one thread. Never queue old frames behind a slow consumer.
     sock.settimeout(0.18)
     next_beat = 0
@@ -158,10 +158,9 @@ def packets(sock):
         nonlocal next_beat
         buf = bytearray(size)
         pos = 0
-        deadline = time.monotonic() + 11
         while pos < size:
             now = time.monotonic()
-            if now > deadline:
+            if now >= video_deadline():
                 raise TimeoutError("Phone stopped sending frames")
             if now >= next_beat:
                 sock.sendall(b"\x01")
@@ -240,7 +239,7 @@ def stream(sock, name, args):
     camera = audio = None
     deadline = time.monotonic() + 11
     with contextlib.ExitStack() as stack:
-        for flags, data in packets(sock):
+        for flags, data in packets(sock, lambda: deadline):
             if time.monotonic() >= deadline:
                 raise TimeoutError("Phone stopped sending decodable video")
             if flags is None:

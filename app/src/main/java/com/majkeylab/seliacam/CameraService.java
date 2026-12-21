@@ -29,6 +29,7 @@ public final class CameraService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences("settings", 0);
+        NameSocket.acquire(prefs);
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel(CHANNEL, getString(R.string.channel),
                     NotificationManager.IMPORTANCE_LOW);
@@ -221,6 +222,7 @@ public final class CameraService extends Service {
     volatile boolean micError;
 
     @Override public void onDestroy() {
+        NameSocket.release();
         instance = null;
         Link current = link;
         link = null;

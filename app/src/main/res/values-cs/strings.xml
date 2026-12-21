@@ -2,7 +2,7 @@
     <string name="camera_label">Název kamery</string>
     <string name="save_name">Uložit</string>
     <string name="name_error">Zadej viditelný název o délce nejvýše 63 znaků.</string>
-    <string name="name_help">Napiš název nebo vyber předvolbu. Znovu se připoj a otevři aplikaci pro hovory. Ve Windows lze název načíst i přes SyncName.cmd. Linux ho použije pro novou virtuální kameru. macOS zobrazuje OBS Virtual Camera.</string>
+    <string name="name_help">Pro automatické změny přes USB spusť ve Windows jednou AutoName.cmd. Potom znovu otevři aplikaci pro hovory. Linux použije název pro nové kamery. macOS zobrazuje OBS Virtual Camera.</string>
     <string name="starting">Spouštím…</string>
     <string name="waiting">Čekám na počítač</string>
     <string name="connecting">Zapínám kameru…</string>

@@ -53,11 +53,7 @@ final class Link implements Closeable {
 
     // A name query never enters Handler.serve or requests camera/microphone access.
     private void sendName(DataOutputStream output) throws IOException {
-        String name = context.getSharedPreferences("settings", 0).getString(CameraLabel.KEY, CameraLabel.DEFAULT);
-        if (!CameraLabel.valid(name)) name = CameraLabel.DEFAULT;
-        output.writeBytes("NAME " + android.util.Base64.encodeToString(
-                name.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP) + "\n");
-        output.flush();
+        NameSocket.send(context.getSharedPreferences("settings", 0), output);
     }
 
     void start() {

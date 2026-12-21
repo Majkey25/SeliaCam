@@ -81,7 +81,20 @@ class ReceiverTest(unittest.TestCase):
             left, right = socket.socketpair()
             with left, right, self.assertRaises(ValueError):
                 right.sendall(sc.HEADER.pack(size, 0, 0))
-                next(sc.packets(left))
+                next(sc.packets(left, lambda: float("inf")))
+
+    def test_partial_frame_cannot_extend_heartbeats(self):
+        sock = MagicMock()
+        header = sc.HEADER.pack(200, 0, 0)
+        def partial(buffer):
+            if len(buffer) == len(header):
+                buffer[:] = header
+                return len(header)
+            raise socket.timeout()
+        sock.recv_into.side_effect = partial
+        with patch("time.monotonic", side_effect=[1.0, 3.8, 4.0]), self.assertRaises(TimeoutError):
+            next(sc.packets(sock, lambda: 4.0))
+        self.assertEqual(sock.sendall.call_count, 2)
 
     def test_linux_label_and_cleanup(self):
         with patch.object(sys, "platform", "linux"), \

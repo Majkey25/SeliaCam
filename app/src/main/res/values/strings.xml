@@ -2,7 +2,7 @@
     <string name="camera_label">Camera name</string>
     <string name="save_name">Save</string>
     <string name="name_error">Enter a visible name of up to 63 characters.</string>
-    <string name="name_help">Type a name or choose a preset. Reconnect and reopen your video app. Windows can also sync with SyncName.cmd. Linux uses the name for new virtual cameras. macOS shows OBS Virtual Camera.</string>
+    <string name="name_help">For automatic USB updates, run AutoName.cmd once on Windows. Reopen your video app to refresh its list. Linux uses this name for new cameras. macOS shows OBS Virtual Camera.</string>
     <string name="starting">Starting…</string>
     <string name="waiting">Waiting for PC</string>
     <string name="connecting">Opening camera…</string>

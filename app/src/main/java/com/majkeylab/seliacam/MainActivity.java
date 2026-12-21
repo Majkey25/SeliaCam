@@ -84,6 +84,8 @@ public final class MainActivity extends Activity {
         state.putBoolean("advanced", advanced);
         super.onSaveInstanceState(state);
     }
+    @Override protected void onStart() { super.onStart(); NameSocket.acquire(prefs); }
+    @Override protected void onStop() { NameSocket.release(); super.onStop(); }
     @Override protected void onResume() { super.onResume(); main.post(ticker); }
     @Override protected void onPause() { main.removeCallbacks(ticker); super.onPause(); }
     @SuppressWarnings("deprecation")
@@ -178,7 +180,15 @@ public final class MainActivity extends Activity {
             title.setCompoundDrawablePadding(dp(10));
         }
         header.addView(title, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
-        TextView next = button("", advanced ? R.drawable.ic_check : R.drawable.ic_settings, () -> {
+        ImageButton next = new ImageButton(this);
+        next.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
+                lightTheme ? 0x19000000 : 0x33ffffff), box(panelColor, 14), null));
+        next.setImageResource(advanced ? R.drawable.ic_check : R.drawable.ic_settings);
+        next.setColorFilter(foreground);
+        next.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int inset = dp(13);
+        next.setPadding(inset, inset, inset, inset);
+        next.setOnClickListener(v -> {
             advanced = !advanced;
             show();
         });

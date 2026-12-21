@@ -172,6 +172,30 @@ internal static class Network
         Receiver.status = "Phone paired";
     }
 
+    const string UsbTransport = "host:transport-usb";
+    const string VideoSocket = "localabstract:com.majkeylab.seliacam.v1";
+    const string NameSocket = "localabstract:com.majkeylab.seliacam.name.v1";
+
+    // This connection has no capture or pairing command and no network fallback.
+    internal static string ReadUsbLabel(Stream stream)
+    {
+        Adb(stream, UsbTransport);
+        Adb(stream, NameSocket);
+        Send(stream, "N");
+        return Line(stream);
+    }
+
+    internal static bool RefreshUsbLabel(bool startServer)
+    {
+        try {
+            using (var client = startServer ? AdbServer() : Connect(IPAddress.Loopback, 5037, 250)) {
+                client.ReceiveTimeout = 1500;
+                CameraName.Apply(ReadUsbLabel(client.GetStream()));
+                return true;
+            }
+        } catch (Exception) { return false; } // Unplugged, older phone or no authorized transport.
+    }
+
     static bool UsbName(string transport)
     {
         TcpClient client;
@@ -182,7 +206,7 @@ internal static class Network
             var stream = client.GetStream();
             try { Adb(stream, transport); }
             catch (IOException) { return false; }
-            Adb(stream, "localabstract:com.majkeylab.seliacam.v1");
+            Adb(stream, VideoSocket);
             Send(stream, "N");
             CameraName.Apply(Line(stream));
             return true;
@@ -201,8 +225,8 @@ internal static class Network
     public static bool SyncName()
     {
         try {
-            if (UsbName(wirelessAdb ? "host:transport:" + WirelessSerial() : "host:transport-usb")) return true;
-            if (wirelessAdb) return false;
+            if (wirelessAdb) return UsbName("host:transport:" + WirelessSerial());
+            if (RefreshUsbLabel(true) || UsbName(UsbTransport)) return true;
             string[] fields = PairedPhone();
             if (fields == null) return false;
             WifiName(fields);
@@ -210,16 +234,23 @@ internal static class Network
         } catch (Exception) { return false; }
     }
 
-    public static bool Usb(bool pairOnly)
+    internal static bool RequestVideo(Stream stream, string command)
     {
-        bool remote = wirelessAdb && !pairOnly;
-        string transport = remote ? "host:transport:" + WirelessSerial() : "host:transport-usb";
+        if (!Receiver.Demand()) return false;
+        Send(stream, command);
+        return true;
+    }
+
+    public static bool Usb(bool pairOnly, bool remote)
+    {
+        string transport = remote ? "host:transport:" + WirelessSerial() : UsbTransport;
         try { UsbName(transport); } catch (Exception) { /* Version 1.0 has no name endpoint. */ }
         using (var client = AdbServer()) {
             var stream = client.GetStream();
             Adb(stream, transport);
-            Adb(stream, "localabstract:com.majkeylab.seliacam.v1");
-            Send(stream, pairOnly ? "P" : remote ? "W" : "S");
+            Adb(stream, VideoSocket);
+            if (pairOnly) Send(stream, "P");
+            else if (!RequestVideo(stream, remote ? "W" : "S")) return true;
             string reply = Line(stream);
             if (reply == "USB") {
                 if (pairOnly) Receiver.status = "Select Wi-Fi or USB tethering first";
@@ -267,11 +298,15 @@ internal static class Network
         string[] fields = PairedPhone();
         if (fields == null) return;
         try { WifiName(fields); }
-        catch (EndOfStreamException) { /* Older phones close unknown requests. */ }
+        catch (IOException) { /* Older phones close unknown requests. */ }
+        catch (SocketException) { }
         catch (InvalidDataException) { }
+        catch (FormatException) { }
+        catch (DecoderFallbackException) { }
         catch (UnauthorizedAccessException) { /* Video remains available with a read-only registry. */ }
+        catch (System.Security.SecurityException) { }
         WithPhone(fields[1], fields[2], tls => {
-            Send(tls, fields[3]);
+            if (!RequestVideo(tls, fields[3])) return;
             string reply = Line(tls);
             if (reply != "WIFI" && reply != "TETHER") throw new InvalidDataException();
             Receiver.StreamVideo(tls, reply == "TETHER" ? "USB tethering" : "Wi-Fi");

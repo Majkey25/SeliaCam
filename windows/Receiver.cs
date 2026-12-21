@@ -38,14 +38,14 @@ internal static class Receiver
         Quit.Set();
     }
 
-    static bool Demand()
+    internal static bool Demand()
     {
         if (Quit.WaitOne(0)) return false;
         try { if (!gate.WaitOne(150)) return false; }
         catch (AbandonedMutexException) { }
         try {
             long age = GetTickCount64() - shared.ReadInt64(0);
-            return age >= 0 && age < 700;
+            return age >= 0 && age < 700 && !Quit.WaitOne(0);
         } finally { gate.ReleaseMutex(); }
     }
 
@@ -119,10 +119,12 @@ internal static class Receiver
                 status = pair ? "Pairing via USB" : "Waiting for phone";
                 try {
                     bool usb = false;
-                    try { usb = Network.Usb(pair); }
+                    bool wireless = !pair && Network.WirelessAdb;
+                    try { usb = Network.Usb(pair, wireless); }
                     catch (IOException) { }
                     catch (SocketException) { }
                     if (!usb && pair) status = "Connect one USB phone and choose Wi-Fi";
+                    else if (!usb && wireless) status = "Waiting for wireless ADB";
                     else if (!usb && Demand()) Network.Wifi();
                 } catch (Exception ex) {
                     status = "Reconnect: " + ex.GetType().Name;
@@ -142,13 +144,14 @@ internal static class Receiver
     {
         MessageBox.Show(success
             ? "Camera name updated. Reopen your video app to refresh its camera list."
-            : "Enable SeliaCam 1.1 or later on your phone. Close video apps and check your connection.",
+            : "Open SeliaCam 1.2 on your USB phone, or enable the webcam on an older or paired phone. Check the connection and try again.",
             "SeliaCam");
     }
 
     [STAThread]
     static void Main(string[] args)
     {
+        if (NameWatch.Handle(args)) return;
         Application.EnableVisualStyles();
         if (Array.IndexOf(args, "--sync-name") >= 0) {
             ShowSyncResult(Network.SyncName());
