@@ -10,6 +10,14 @@ internal static class NameWatch
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string StartupValue = "SeliaCam USB name";
 
+    internal static bool ReceiverRunning()
+    {
+        Mutex receiver;
+        if (!Mutex.TryOpenExisting(Receiver.Instance, out receiver)) return false;
+        receiver.Dispose();
+        return true;
+    }
+
     static void Stop()
     {
         EventWaitHandle stop;
@@ -45,9 +53,13 @@ internal static class NameWatch
             bool startServer = true;
             int delay = 1000;
             do {
-                bool connected = Network.RefreshUsbLabel(startServer);
-                startServer = false;
-                delay = connected ? 3000 : Math.Min(10000, delay * 2);
+                // A running receiver owns the label and may be using a different phone.
+                if (ReceiverRunning()) delay = 3000;
+                else {
+                    bool connected = Network.RefreshUsbLabel(startServer, true);
+                    startServer = false;
+                    delay = connected ? 3000 : Math.Min(10000, delay * 2);
+                }
             } while (!stop.WaitOne(delay));
         }
         return true;

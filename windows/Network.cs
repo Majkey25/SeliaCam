@@ -185,12 +185,14 @@ internal static class Network
         return Line(stream);
     }
 
-    internal static bool RefreshUsbLabel(bool startServer)
+    internal static bool RefreshUsbLabel(bool startServer, bool automatic = false)
     {
         try {
             using (var client = startServer ? AdbServer() : Connect(IPAddress.Loopback, 5037, 250)) {
                 client.ReceiveTimeout = 1500;
-                CameraName.Apply(ReadUsbLabel(client.GetStream()));
+                string label = ReadUsbLabel(client.GetStream());
+                if (automatic && NameWatch.ReceiverRunning()) return false;
+                CameraName.Apply(label);
                 return true;
             }
         } catch (Exception) { return false; } // Unplugged, older phone or no authorized transport.

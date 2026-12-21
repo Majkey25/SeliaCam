@@ -20,6 +20,7 @@ internal static class Receiver
     static extern long GetTickCount64();
 
     internal static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeliaCam");
+    internal const string Instance = @"Local\SeliaCam.Receiver.v1";
     static readonly ManualResetEvent Quit = new ManualResetEvent(false);
     static volatile bool pairRequested;
     static volatile bool usingMenu;
@@ -159,7 +160,7 @@ internal static class Receiver
         }
         bool auto = Array.IndexOf(args, "--auto") >= 0;
         bool first;
-        using (var single = new Mutex(true, @"Local\SeliaCam.Receiver.v1", out first)) {
+        using (var single = new Mutex(true, Instance, out first)) {
             if (!first) return;
             using (gate = new Mutex(false, @"Local\SeliaCam.Mutex.v1"))
             using (var memory = MemoryMappedFile.CreateOrOpen(@"Local\SeliaCam.v1", StopOffset + 8))

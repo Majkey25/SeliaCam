@@ -53,8 +53,8 @@ Video stays on the cable or local network. No account is needed. The microphone 
 
 ## Windows setup
 
-1. Extract the Windows zip and run `Install.cmd` as your usual user. This registers a DirectShow camera and audio source for your account. The Windows binaries are not Authenticode signed.
-2. For USB, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) if needed. The installer finds ADB on PATH or in the standard Android SDK location. Enable USB debugging, connect a data cable and authorize only a computer you trust. Use one connected USB phone.
+1. For USB, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) first. Put ADB on PATH or use the standard Android SDK location. Enable USB debugging, connect a data cable and authorize only a computer you trust. Use one connected USB phone with the standard ADB shell.
+2. Extract the Windows zip and run `Install.cmd` as your usual user. This registers a DirectShow camera and audio source for your account. If you installed ADB later, rerun `Install.cmd` so it finds ADB and restart name sync. Close active calls and the tray receiver before upgrading. The Windows binaries are not Authenticode signed.
 3. Optionally run `AutoName.cmd` and press **L** to sync the camera name at login or **S** to start syncing now. Open SeliaCam on the phone and save a name. The Windows list updates within a few seconds. Press **O** in the same script to turn off automatic sync and remove the login entry.
 4. Choose **SeliaCam** or the saved name in your video app. The first picture can take a few seconds. Mount the phone horizontally or use the rotation control.
 
@@ -64,7 +64,7 @@ Windows 11 has [settings for individual cameras](https://support.microsoft.com/e
 
 In Brave, open `brave://settings/content/camera` and select the name saved on Android. A meeting site can remember a separate choice. If an app still shows the previous name, fully quit and reopen it, then select the camera again. The audio source stays **SeliaCam Audio**.
 
-Automatic sync uses a separate USB connection that reads only the name. It needs one authorized USB phone with SeliaCam 1.2 open or the webcam enabled. It can start the configured ADB server once at launch. It never requests video or sound. The optional login entry applies to your Windows account only. The installer preserves this choice on upgrade.
+Automatic sync uses a separate USB connection that reads only the name. It needs one authorized USB phone with SeliaCam 1.2 open or the webcam enabled. It can start the configured ADB server once at launch. It never requests video or sound. While the tray receiver is running, it chooses the name from its own connection and automatic USB updates pause. The optional login entry applies to your Windows account only. The installer preserves this choice on upgrade.
 
 For a one-time update, run `SyncName.cmd` or choose **Sync camera name** in the tray. With version 1.1 phones or paired network connections, enable the webcam on Android and end any active call first. The receiver also reads the name when you connect for video.
 
