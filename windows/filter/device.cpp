@@ -328,6 +328,8 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
     WCHAR graphName[128]{};
     ComPtr<IReferenceClock> clock;
     Output output;
+    // Keep the receiver's explicit Exit decision for the lifetime of this connection.
+    std::optional<FrameReader> video;
     HANDLE stopEvent = nullptr;
     HANDLE thread = nullptr;
     REFERENCE_TIME offset = 0;
@@ -341,10 +343,9 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
 
     void pump() {
         const Format mode = output.format;
-        std::optional<FrameReader> video;
         std::optional<AudioReader> audio;
         if (mode.audio) audio.emplace();
-        else video.emplace();
+        else if (!video) video.emplace();
         LARGE_INTEGER freq, zero;
         QueryPerformanceFrequency(&freq);
         QueryPerformanceCounter(&zero);
@@ -618,6 +619,7 @@ STDMETHODIMP Output::Disconnect() {
     std::lock_guard guard(camera.lock);
     if (camera.state != State_Stopped || camera.stopping) return VFW_E_NOT_STOPPED;
     if (!peer) return S_FALSE;
+    camera.video.reset();
     allocator.Reset();
     input.Reset();
     peer.Reset();
