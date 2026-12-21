@@ -13,6 +13,18 @@ import seliacam as sc
 
 
 class ReceiverTest(unittest.TestCase):
+    def test_wireless_adb_wrong_mode(self):
+        args = SimpleNamespace(wifi=None, serial="test", name_only=False)
+        name, video = MagicMock(), MagicMock()
+        video.__enter__().recv.return_value = b""
+        name.__enter__().recv.side_effect = [bytes([x]) for x in b"NAME U2VsaWFDYW0=\n"]
+        with patch.object(sc, "adb", return_value=contextlib.nullcontext(("127.0.0.1", 1))), \
+             patch("socket.create_connection", side_effect=[name, video]), \
+             self.assertRaisesRegex(ValueError, "Choose USB"):
+            with sc.connect(args):
+                self.fail("An empty response must stop the connection")
+        video.__enter__().sendall.assert_called_once_with(b"W")
+
     def test_wireless_adb_does_not_request_pairing(self):
         args = SimpleNamespace(wifi=None, serial="test", name_only=False)
         name, video = MagicMock(), MagicMock()

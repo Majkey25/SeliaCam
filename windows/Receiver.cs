@@ -177,6 +177,7 @@ internal static class Receiver
                 });
                 menu.Items.Add("Pair Wi-Fi via USB", null, (s, e) => pairRequested = true);
                 menu.Items.Add("Pair manually", null, (s, e) => {
+                    if (usingMenu) return;
                     usingMenu = true;
                     try { Network.PairManually(); } finally { usingMenu = false; }
                 });

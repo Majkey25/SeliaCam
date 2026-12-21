@@ -1,20 +1,66 @@
-# SeliaCam
+<p align="center">
+  <img src="docs/media/icon.png" width="72" alt="">
+</p>
+<h1 align="center">SeliaCam</h1>
+<p align="center"><strong>Turn a spare Android phone into a webcam.</strong><br>
+Use a USB cable or local Wi-Fi. Adjust the picture from your phone.</p>
 
-Use a spare Android phone as a webcam in a 64-bit Windows app. Connect over USB or a local network. The phone waits with the camera closed until an app on the PC opens **SeliaCam**.
+<p align="center">
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Majkey25/SeliaCam?color=086353&amp;label=release"></a>
+  <a href="app/build.gradle"><img alt="Android 5.0 or later" src="https://img.shields.io/badge/Android-5.0%2B-086353?logo=android&amp;logoColor=white"></a>
+  <a href="https://github.com/Majkey25/SeliaCam/actions/workflows/receiver.yml"><img alt="Linux and macOS receiver tests" src="https://github.com/Majkey25/SeliaCam/actions/workflows/receiver.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-086353"></a>
+</p>
 
-[Download the Android APK](https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam.apk) · [Download the Windows x64 receiver](https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam-Windows-x64.zip) · [Checksums](https://github.com/Majkey25/SeliaCam/releases/latest/download/SHA256SUMS.txt)
+<p align="center">
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam.apk"><strong>Android APK</strong></a> ·
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam-Windows-x64.zip"><strong>Windows x64</strong></a> ·
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam-Linux-macOS.zip"><strong>Linux &amp; macOS</strong></a> ·
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SHA256SUMS.txt">Checksums</a>
+</p>
 
-## First call
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/preview.png">
+    <img alt="A phone and monitor show the same animated lighthouse. Zoom and mirror change both views, and closing the PC camera returns the phone to standby." src="docs/media/demo.gif" width="960">
+  </picture>
+</p>
 
-1. Install the APK on the phone. The minimum Android version is 5.0. The phone needs a usable Camera2 device and H.264 encoder.
-2. Extract the Windows zip and run `Install.cmd` once as your usual user. It registers a DirectShow camera and audio source under your account. Restart apps that were open during setup. The Windows binaries are not Authenticode signed.
-3. For the default USB connection, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) if needed. If you already have ADB on PATH, the installer finds it. Enable USB debugging, connect a data cable and authorize only a computer you trust. Use one connected USB phone.
-4. Open SeliaCam on the phone. Choose **USB**, tap **Enable webcam** and allow camera access. In the Windows app, select **SeliaCam**. The first picture can take a few seconds. Mount the phone horizontally or use the rotation control.
-5. The rear light stays on during capture by default. Tap **Light** for automatic low-light operation or to turn it off. Closing the PC camera releases the phone camera. **Stop** on the phone disables the connection completely.
+**Synthetic demo** · [Watch the 10-second MP4](https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam-demo.mp4) · [View a still frame](docs/media/preview.png)
+
+The phone and monitor are illustrations. SeliaCam’s Windows decoder processed 300 generated H.264 frames of the lighthouse, including the mirrored sequence. No camera footage or microphone audio was used.
+
+## Pick a receiver
+
+Install the APK on an Android phone with Camera2 and a hardware H.264 encoder. The minimum Android version is 5.0. Choose a receiver for the computer running your video app.
+
+| Computer | Camera in your video app | When the phone camera is active |
+| --- | --- | --- |
+| [Windows x64](#windows-setup) | **SeliaCam** or your chosen name in a DirectShow app | While a camera client requests video, including a preview |
+| [Linux](desktop/README.md#linux) | A new named v4l2loopback device or an existing loopback | While the receiver runs |
+| [macOS](desktop/README.md#macos) | **OBS Virtual Camera** | While the receiver runs |
+
+Video stays on the cable or local network. No account is needed. The microphone is off by default. When the rear camera has a light, it stays on during capture unless you choose **Auto in low light** or **Off**.
+
+## Set up the phone
+
+1. Open SeliaCam and select **USB**, **Wi-Fi** or **Tether**. USB debugging is the default.
+2. Tap **Rear** or **Front** to pick a lens. Choose **Best quality** for detail or **Highest FPS** for motion.
+3. In **Video settings → Camera name**, type a name such as *Studio Cam*, choose the Android model or restore **SeliaCam**. The app uses the manufacturer and model for the preset when available.
+4. Tap **Enable webcam** and allow camera access. Follow the receiver instructions below. Tap **Stop** on the phone to end the connection.
+
+[![Illustrated SeliaCam screens showing live controls, video settings and the Android camera naming dialog](docs/media/android.png)](docs/media/android.png)
+
+## Windows setup
+
+1. Extract the Windows zip and run `Install.cmd` as your usual user. This registers a DirectShow camera and audio source for your account. The Windows binaries are not Authenticode signed.
+2. For USB, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) if needed. The installer finds ADB on PATH or in the standard Android SDK location. Enable USB debugging, connect a data cable and authorize only a computer you trust. Use one connected USB phone.
+3. Select **SeliaCam** in your video app. Choose it separately in each app. For example, in Brave open `brave://settings/content/camera`. The first picture can take a few seconds. Mount the phone horizontally or use the rotation control.
+4. Windows reads your camera name on connection. To update the list before a call, close video clients, enable SeliaCam on the phone and run `SyncName.cmd` or choose **Sync camera name** from the tray. This reads the label without opening video or audio. Restart any apps that cached the old name. The audio source stays **SeliaCam Audio**.
 
 The Windows helper normally launches with the video source and exits after a few seconds without viewers. If a restrictive app prevents launch, start `%LOCALAPPDATA%\SeliaCam\SeliaCam.exe` manually before opening the camera. The icon in the notification area shows the connection and frame rate.
 
-## Other ways to connect
+### Other Windows connections
 
 | Mode | Setup |
 | --- | --- |
@@ -34,7 +80,7 @@ Network pairing needs a private IPv4 address and TCP port 47562 reachable from t
 - The foreground notification lets you stop the webcam while using other apps. Disabling the preview saves display work. Android or a vendor power manager can still stop background applications. Other apps may require exclusive use of the camera.
 - Choose a theme in **Video settings → Appearance**. The app includes English and Czech.
 
-## How it works
+## How the Windows receiver works
 
 The Android app sends Camera2 output to a MediaCodec input surface. It sends H.264 access units directly to the receiver. USB debugging uses an ADB connection to a local abstract socket restricted to the shell user. This mode opens no LAN listener. Network modes use TLS 1.2 with certificate pinning and a random client credential. The manual pairing PIN expires after two minutes or five attempts. Windows stores the credential with DPAPI for the current user.
 
@@ -51,6 +97,8 @@ Use JDK 17, Android SDK 36 and the included Gradle wrapper. Build a debug APK wi
 On Windows, install the Visual Studio C++ desktop build tools, Windows SDK and .NET Framework 4.8. Run `windows\build.cmd` from the repository root. The output is in `build\windows`. The client uses Windows components at runtime. FFmpeg and Python 3 are needed only for the synthetic decoder tests.
 
 Run `tests\verify.cmd` after building. It checks H.264 packet handling, both DirectShow filters, audio buffering, frame conversion, stale frame handling and decoded pixels at three resolutions. The tests use synthetic data. They do not register devices or open the phone camera.
+
+The [portable receiver tests](https://github.com/Majkey25/SeliaCam/actions/workflows/receiver.yml) run on Ubuntu and macOS with a synthetic H.264 source and simulated virtual camera. They check decoding, orientation, packet limits, pairing, name parsing and cleanup. Native OBS and v4l2loopback output still need hardware testing. Version 1.1 camera naming was verified on a Huawei YAL-L21 with Windows 11 by reading the DirectShow device list without opening a camera.
 
 The first release was tested with a Huawei YAL-L21 on Android 10 and Windows 11 x64. Live checks covered USB video and sound in FFmpeg, USB video in Chromium, TLS Wi-Fi video, background capture, and rear torch state while streaming. USB tethering, wireless ADB and Android 5 hardware still need real-device testing.
 

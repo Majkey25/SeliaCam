@@ -122,7 +122,12 @@ def connect(args):
             sock = stack.enter_context(socket.create_connection(local, 4))
             # W never requests pairing credentials over a wireless ADB transport.
             sock.sendall(b"W" if args.serial else b"S")
-            reply = line(sock)
+            try:
+                reply = line(sock)
+            except ValueError as exc:
+                if args.serial:
+                    raise ValueError("Choose USB on Android for wireless debugging") from exc
+                raise
             if reply == b"USB":
                 yield name, sock
                 return
