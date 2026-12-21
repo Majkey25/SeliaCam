@@ -119,16 +119,15 @@ def connect(args):
             if args.name_only:
                 yield name, None
                 return
-            with socket.create_connection(local, 4) as sock:
-                sock.sendall(b"P")
-                reply = line(sock)
+            sock = stack.enter_context(socket.create_connection(local, 4))
+            # W never requests pairing credentials over a wireless ADB transport.
+            sock.sendall(b"W" if args.serial else b"S")
+            reply = line(sock)
             if reply == b"USB":
-                sock = stack.enter_context(socket.create_connection(local, 4))
-                sock.sendall(b"W" if args.serial else b"S")
-                if line(sock) != b"USB":
-                    raise ValueError("Phone connection mode changed")
                 yield name, sock
                 return
+            if args.serial:
+                raise ValueError("Choose USB on Android for wireless debugging")
             credentials = pairing(reply)
             stack.close()  # The ADB forward is no longer needed, even if USB is disconnected.
         ip, pin, token = credentials
@@ -213,8 +212,12 @@ def output(name, device):
             yield "v4l2loopback", device
             return
         short = name.encode()[:31].decode(errors="ignore").strip() or "SeliaCam"
-        path = subprocess.check_output(["v4l2loopback-ctl", "add", "-x", "1", "-n", short],
-                                       timeout=5, text=True).strip()
+        try:
+            path = subprocess.check_output(["v4l2loopback-ctl", "add", "-x", "1", "-n", short],
+                                           timeout=5, text=True).strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError("Cannot create loopback camera. Check v4l2loopback permissions "
+                               "or pass --device /dev/videoN for an existing loopback.") from exc
         if not re.fullmatch(r"/dev/video[0-9]+", path):
             raise ValueError("Could not identify the new loopback device")
         try:
@@ -230,8 +233,11 @@ def stream(sock, name, args):
     decoder.thread_count = 1
     decoder.options = {"max_pixels": str(1920 * 1088)}
     camera = audio = None
+    deadline = time.monotonic() + 11
     with contextlib.ExitStack() as stack:
         for flags, data in packets(sock):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Phone stopped sending decodable video")
             if flags is None:
                 if args.audio_output:
                     if audio is None:
@@ -247,6 +253,7 @@ def stream(sock, name, args):
                         width=frame.width, height=frame.height, fps=30, backend=backend, device=device))
                     print("Virtual camera ready:", camera.device, flush=True)
                 camera.send(picture(frame, flags, camera.width, camera.height))
+                deadline = time.monotonic() + 4
 
 
 def main():
@@ -258,6 +265,12 @@ def main():
     parser.add_argument("--device", help="use an existing Linux loopback device such as /dev/video10")
     parser.add_argument("--audio-output", help="send optional microphone audio to this virtual audio output")
     args = parser.parse_args()
+    if args.audio_output and not args.name_only:
+        try:
+            import sounddevice as sd
+            sd.check_output_settings(device=args.audio_output, channels=1, samplerate=48000, dtype="int16")
+        except (ImportError, OSError, ValueError, RuntimeError) as exc:
+            parser.error(f"Install sounddevice and select a 48 kHz virtual audio output. {exc}")
     with connect(args) as (name, sock):
         print("Android camera name:", name, flush=True)
         if sock is not None:

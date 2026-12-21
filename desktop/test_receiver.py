@@ -1,5 +1,6 @@
 """Synthetic tests only. No system camera or audio device is opened."""
 import base64
+import contextlib
 import socket
 import sys
 import unittest
@@ -12,6 +13,24 @@ import seliacam as sc
 
 
 class ReceiverTest(unittest.TestCase):
+    def test_wireless_adb_does_not_request_pairing(self):
+        args = SimpleNamespace(wifi=None, serial="test", name_only=False)
+        name, video = MagicMock(), MagicMock()
+        with patch.object(sc, "adb", return_value=contextlib.nullcontext(("127.0.0.1", 1))), \
+             patch("socket.create_connection", side_effect=[name, video]), \
+             patch.object(sc, "line", side_effect=[b"NAME U2VsaWFDYW0=", b"USB"]):
+            with sc.connect(args) as (label, sock):
+                self.assertEqual(label, "SeliaCam")
+                self.assertIs(sock, video.__enter__())
+            name.__enter__().sendall.assert_called_once_with(b"N")
+            video.__enter__().sendall.assert_called_once_with(b"W")
+
+    def test_audio_cannot_keep_dead_video_alive(self):
+        args = SimpleNamespace(audio_output=None)
+        with patch.object(sc, "packets", return_value=[(None, b"\0\0")] * 2), \
+             patch("time.monotonic", side_effect=[0, 5, 12]), self.assertRaises(TimeoutError):
+            sc.stream(None, "Desk", args)
+
     def test_mobile_name(self):
         for name in ("Studio", "Žlutý stůl", "HUAWEI YAL-L21"):
             self.assertEqual(sc.label(b"NAME " + base64.b64encode(name.encode())), name)
