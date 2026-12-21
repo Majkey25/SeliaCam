@@ -115,12 +115,20 @@ public:
 
 class FrameReader {
     Channel<SharedFrames> source{kMutex, kMap};
+    ULONGLONG started = GetTickCount64();
+    ULONGLONG check = 0;
     std::unique_ptr<BYTE[]> snapshot{new (std::nothrow) BYTE[sizeof(SharedFrames::pixels)]};
 public:
-    void read(BYTE* dest, Mode mode) {
+    bool read(BYTE* dest, Mode mode) {
         DWORD w = 0, h = 0;
+        bool launch = false;
         bool fresh = source.locked([&](SharedFrames& shared, ULONGLONG now) {
+            if (started <= shared.stopped) return false;
             shared.demand = now;
+            if (now >= check) {
+                check = now + 2000;
+                launch = true;
+            }
             w = shared.width;
             h = shared.height;
             if (!snapshot || !validSize(w, h) || !freshAt(now, shared.frame)) return false;
@@ -129,6 +137,7 @@ public:
         });
         if (fresh) render(snapshot.get(), w, h, dest, mode);
         else black(dest, mode);
+        return launch && !fresh;
     }
 };
 

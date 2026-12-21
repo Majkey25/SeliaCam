@@ -12,4 +12,3 @@ call "%~dp0decoder\build.cmd" "%out%" || exit /b 1
 for %%f in (Install.cmd Uninstall.cmd) do copy /y "%~dp0%%f" "%out%\" >nul || exit /b 1
 copy /y "%~dp0..\LICENSE" "%out%\" >nul || exit /b 1
 echo Built %out%
-

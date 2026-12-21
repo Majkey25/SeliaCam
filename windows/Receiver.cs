@@ -26,6 +26,17 @@ internal static class Receiver
     internal static volatile string status = "Ready";
     static Mutex gate;
     static MemoryMappedViewAccessor shared;
+    const int StopOffset = 24 + 1920 * 1080 * 3 / 2;
+
+    static void StopCurrentGraphs()
+    {
+        try { gate.WaitOne(); } catch (AbandonedMutexException) { }
+        try {
+            shared.Write(StopOffset, GetTickCount64());
+            shared.Write(0, 0L);
+        } finally { gate.ReleaseMutex(); }
+        Quit.Set();
+    }
 
     static bool Demand()
     {
@@ -45,18 +56,29 @@ internal static class Receiver
         Audio audio = null;
         IntPtr decoder = decoderOpen();
         if (decoder == IntPtr.Zero) throw new InvalidOperationException("Decoder unavailable");
+        var done = new ManualResetEvent(false);
+        long deadline = GetTickCount64() + 10000;
+        // A slow first frame must not look like a disconnected PC to the phone.
+        var heartbeat = new Thread(() => {
+            try {
+                do {
+                    if (!Demand() || GetTickCount64() >= Interlocked.Read(ref deadline)) break;
+                    stream.WriteByte(1);
+                } while (!done.WaitOne(250));
+            } catch (Exception) { /* The other end closed the connection. */ }
+            if (!done.WaitOne(0)) {
+                try { stream.Close(); } catch (IOException) { }
+            }
+        });
+        heartbeat.Start();
         try {
+            stream.ReadTimeout = 11000;
             var header = new byte[13];
             var bytes = new byte[4 * 1024 * 1024];
-            long tick = 0, last = GetTickCount64();
+            long last = GetTickCount64();
             int frames = 0;
             while (true) {
                 long now = GetTickCount64();
-                if (now >= tick) {
-                    if (!Demand()) break;
-                    stream.WriteByte(1);
-                    tick = now + 250;
-                }
                 Network.Read(stream, header, 13);
                 int size = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(header, 0));
                 long pts = IPAddress.NetworkToHostOrder(BitConverter.ToInt64(header, 4));
@@ -70,6 +92,7 @@ internal static class Receiver
                 Network.Read(stream, bytes, size);
                 int n = decoderFeed(decoder, bytes, size, pts, (header[12] & 3) * 90, header[12] >> 2);
                 if (n < 0) throw new InvalidDataException("Decoder error " + n.ToString("X8"));
+                if (n > 0) Interlocked.Exchange(ref deadline, GetTickCount64() + 4000);
                 frames += n;
                 if (now - last >= 1000) {
                     status = mode + "  " + Math.Round(1000d * frames / (now - last)) + " fps";
@@ -77,7 +100,13 @@ internal static class Receiver
                     last = now;
                 }
             }
-        } finally { if (audio != null) audio.Dispose(); decoderClose(decoder); }
+        } finally {
+            done.Set();
+            heartbeat.Join();
+            done.Dispose();
+            if (audio != null) audio.Dispose();
+            decoderClose(decoder);
+        }
     }
 
     static void Run(bool auto)
@@ -117,7 +146,7 @@ internal static class Receiver
         using (var single = new Mutex(true, @"Local\SeliaCam.Receiver.v1", out first)) {
             if (!first) return;
             using (gate = new Mutex(false, @"Local\SeliaCam.Mutex.v1"))
-            using (var memory = MemoryMappedFile.CreateOrOpen(@"Local\SeliaCam.v1", 24 + 1920 * 1080 * 3 / 2))
+            using (var memory = MemoryMappedFile.CreateOrOpen(@"Local\SeliaCam.v1", StopOffset + 8))
             using (shared = memory.CreateViewAccessor())
             using (var menu = new ContextMenuStrip())
             using (var icon = new NotifyIcon())
@@ -140,7 +169,7 @@ internal static class Receiver
                     Network.Forget();
                     status = "Wi-Fi pairing removed";
                 });
-                menu.Items.Add("Exit", null, (s, e) => Quit.Set());
+                menu.Items.Add("Exit", null, (s, e) => StopCurrentGraphs());
                 icon.ContextMenuStrip = menu;
                 icon.Visible = true;
                 var worker = new Thread(() => Run(auto));

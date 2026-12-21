@@ -10,4 +10,5 @@ struct SharedFrames {
     DWORD width;
     DWORD height;
     BYTE pixels[1920 * 1080 * 3 / 2]; // tightly packed NV12, top-down
+    ULONGLONG stopped; // user chose Exit; only a newly opened graph may restart the receiver
 };

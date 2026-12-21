@@ -165,7 +165,7 @@ public final class CameraService extends Service {
                         packets.write(bytes);
                         packets.flush();
                     }
-                    if (count++ == 0 && last > 0 && state != R.string.live) status(R.string.live);
+                    if (count++ == 0 && owner == link && state != R.string.live) status(R.string.live);
                     long now = SystemClock.elapsedRealtime();
                     if (now - last >= 1000) {
                         fps = Math.round(count * 1000f / (now - last));

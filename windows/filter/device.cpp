@@ -344,10 +344,7 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
         std::optional<FrameReader> video;
         std::optional<AudioReader> audio;
         if (mode.audio) audio.emplace();
-        else {
-            video.emplace();
-            startReceiver();
-        }
+        else video.emplace();
         LARGE_INTEGER freq, zero;
         QueryPerformanceFrequency(&freq);
         QueryPerformanceCounter(&zero);
@@ -368,7 +365,7 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
                 BYTE* data = nullptr;
                 if (FAILED(sample->GetPointer(&data)) || !data || sample->GetSize() < mode.bytes()) break;
                 if (mode.audio) audio->read(data);
-                else video->read(data, mode.video);
+                else if (video->read(data, mode.video)) startReceiver();
                 REFERENCE_TIME start = offset + due, end = start + mode.period;
                 sample->SetActualDataLength(mode.bytes());
                 sample->SetTime(&start, &end);

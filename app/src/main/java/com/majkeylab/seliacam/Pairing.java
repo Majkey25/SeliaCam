@@ -63,7 +63,8 @@ final class Pairing {
         if (!store.contains("token")) {
             byte[] random = new byte[32];
             new SecureRandom().nextBytes(random);
-            store.edit().putString("token", Base64.encodeToString(random, Base64.NO_WRAP)).commit();
+            if (!store.edit().putString("token", Base64.encodeToString(random, Base64.NO_WRAP)).commit())
+                throw new IllegalStateException("Could not save pairing");
         }
         token = store.getString("token", null);
         if (token == null) throw new IllegalStateException("Pairing storage unavailable");

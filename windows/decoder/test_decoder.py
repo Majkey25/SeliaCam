@@ -24,7 +24,7 @@ def exercise(dll, name):
     decoder.decoderClose.restype = None
     context = decoder.decoderOpen()
     assert context, "decoderOpen failed"
-    memory = mmap.mmap(-1, 24 + 1920 * 1080 * 3 // 2, tagname=name)
+    memory = mmap.mmap(-1, 32 + 1920 * 1080 * 3 // 2, tagname=name)
     struct.pack_into("<Q", memory, 0, 123)
     try:
         assert decoder.decoderFeed(context, b"x", 1, 0, 45, 0) < 0

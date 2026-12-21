@@ -10,6 +10,18 @@ final class CaptureAvc {
     private byte[] headers = new byte[0];
     private ByteArrayOutputStream partial;
     private boolean keyFrame;
+    private enum Framing { ANNEX_B, LENGTH }
+    private Framing framing;
+
+    private static boolean completeLengths(ByteBuffer frame, int position) {
+        while (position < frame.limit()) {
+            if (frame.limit() - position < 5) return false;
+            int size = frame.getInt(position);
+            if (size <= 0 || size > frame.limit() - position - 4) return false;
+            position += size + 4;
+        }
+        return true;
+    }
 
     void format(ByteBuffer sps, ByteBuffer pps) {
         int first = sps == null ? 0 : sps.remaining();
@@ -43,12 +55,18 @@ final class CaptureAvc {
         byte[] frame = new byte[offset + data.remaining()];
         System.arraycopy(headers, 0, frame, 0, offset);
         data.get(frame, offset, frame.length - offset);
-        // Most encoders already include start codes. Some emit four-byte NAL lengths.
-        if (frame.length - offset >= 4 && frame[offset] == 0 && frame[offset + 1] == 0
-                && (frame[offset + 2] == 1 || (frame[offset + 2] == 0 && frame[offset + 3] == 1))) {
-            return frame;
-        }
+        if (frame.length - offset < 4) throw new IOException("Incomplete H.264 frame");
         ByteBuffer view = ByteBuffer.wrap(frame);
+        // A 256..511 byte NAL length has the same first three bytes as a short start code.
+        // Decide once per encoder, after checking the entire candidate packet.
+        if (framing == null) {
+            framing = view.getInt(offset) != 1 && completeLengths(view, offset)
+                    ? Framing.LENGTH : Framing.ANNEX_B;
+        }
+        if (framing == Framing.ANNEX_B) {
+            if ((view.getInt(offset) >>> 8) == 1 || view.getInt(offset) == 1) return frame;
+            throw new IOException("Missing H.264 start code");
+        }
         while (offset < frame.length) {
             if (frame.length - offset < 4) throw new IOException("Incomplete H.264 length");
             int size = view.getInt(offset);

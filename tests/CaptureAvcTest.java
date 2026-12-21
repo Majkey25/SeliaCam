@@ -44,6 +44,13 @@ public final class CaptureAvcTest {
         expect(avc.read(data(0, 0, 1, 65, 123), false, false, false), 0, 0, 1, 65, 123);
 
         // Convert every length-prefixed unit, including a split key frame.
+        avc = new CaptureAvc();
+        avc.format(sps, data(0, 0, 0, 1, 104, 8));
+        ByteBuffer ambiguous = ByteBuffer.allocate(304);
+        ambiguous.putInt(0, 300).put(4, (byte)65);
+        byte[] converted = avc.read(ambiguous, false, false, false);
+        if (ByteBuffer.wrap(converted).getInt() != 1 || converted[4] != 65)
+            throw new AssertionError("Misread a 300-byte unit as a three-byte start code");
         expect(avc.read(data(0, 0, 0, 2, 65, 3, 0, 0, 0, 2, 65, 8), false, false, false),
                 0, 0, 0, 1, 65, 3, 0, 0, 0, 1, 65, 8);
         expect(avc.read(data(0, 0, 0, 2), false, true, true));

@@ -320,7 +320,7 @@ public final class MainActivity extends Activity {
         status.setTextColor(live ? 0xff69e5b9 : state == R.string.camera_error ? 0xffffac99 : Color.WHITE);
         Settings s = new Settings(prefs);
         preview.setAlpha(live && prefs.getBoolean("preview", true) ? 1 : 0);
-        if (preview.getWidth() > 0) {
+        if (live && preview.getWidth() > 0) {
             Matrix matrix = new Matrix();
             int x = preview.getWidth()/2, y = preview.getHeight()/2;
             if (s.rotation % 180 != 0) matrix.setScale((float)y/x, (float)y/x, x, y);
