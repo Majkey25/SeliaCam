@@ -3,6 +3,7 @@ package com.majkeylab.seliacam;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Rect;
+import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
@@ -49,7 +50,18 @@ final class Capture implements AutoCloseable {
     private CameraDevice device;
     private CameraCaptureSession session;
     private MediaCodec encoder;
-    private Surface input, preview;
+    private Surface input;
+    private Preview preview;
+
+    static final class Preview {
+        final SurfaceTexture texture;
+        final Surface surface;
+
+        Preview(SurfaceTexture texture) {
+            this.texture = texture;
+            surface = new Surface(texture);
+        }
+    }
     private Size size;
     private boolean opening, configuring, flash, ready, warmedUp, focusLocked;
     private LowLight automatic;
@@ -149,7 +161,7 @@ final class Capture implements AutoCloseable {
     }
 
     // The UI owns this surface. Removing it must leave the encoder running.
-    synchronized void preview(Surface value) {
+    synchronized void preview(Preview value) {
         if (handler == null) preview = value;
         else if (!closed) handler.post(() -> {
             if (value == preview) return;
@@ -161,13 +173,14 @@ final class Capture implements AutoCloseable {
     @SuppressWarnings("deprecation")
     private void configure() {
         if (closed || configuring || device == null) return;
-        if (preview != null && !preview.isValid()) preview = null;
-        Surface target = preview;
+        if (preview != null && !preview.surface.isValid()) preview = null;
+        Preview target = preview;
         configuring = true;
         session = null;
         try {
+            if (target != null) target.texture.setDefaultBufferSize(size.getWidth(), size.getHeight());
             device.createCaptureSession(target == null ? Collections.singletonList(input)
-                    : Arrays.asList(input, target), new CameraCaptureSession.StateCallback() {
+                    : Arrays.asList(input, target.surface), new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession next) {
                     if (closed) return;
                     configuring = false;
@@ -185,7 +198,7 @@ final class Capture implements AutoCloseable {
         }
     }
 
-    private void retryWithoutPreview(Surface target, Exception e) {
+    private void retryWithoutPreview(Preview target, Exception e) {
         configuring = false;
         if (target == null) fail(e);
         else {
@@ -232,7 +245,7 @@ final class Capture implements AutoCloseable {
         try {
             CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
             request.addTarget(input);
-            if (preview != null) request.addTarget(preview);
+            if (preview != null) request.addTarget(preview.surface);
             request.set(CONTROL_AE_MODE, CONTROL_AE_MODE_ON);
             if (flash) {
                 if (!settings.torch || !settings.autoTorch) automatic = null;

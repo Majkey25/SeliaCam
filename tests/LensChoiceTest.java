@@ -30,7 +30,7 @@ public final class LensChoiceTest {
         expect(rear.consider(hd, true, 1920, 1080, 41_666_667L), "rear", 1280, 720, 30, 8);
         expect(rear.consider(hd, true, 1920, 1080, ntsc), "rear", 1280, 720, 30, 8);
         expect(rear.consider(hd, false, 1920, 1080, 16_666_667L), "rear", 1920, 1080, 30, 16);
-        expect(rear.consider(hd, false, 1440, 1080, ntsc), "rear", 1280, 720, 30, 8);
+        expect(rear.consider(hd, false, 1440, 1080, ntsc), "rear", 1440, 1080, 30, 16);
 
         LensChoice.Lens legacy = new LensChoice.Lens("legacy", true, 0, false, false);
         expect(legacy.consider(null, true, 640, 360, 0), "legacy", 640, 360, 15, 2);

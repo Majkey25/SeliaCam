@@ -105,6 +105,8 @@ final class LensChoice {
 
     private boolean beats(LensChoice other, boolean preferFps) {
         if (preferFps && fps != other.fps) return fps > other.fps;
+        if (!preferFps && width * height != other.width * other.height)
+            return width * height > other.width * other.height;
         boolean wide = width * 9 == height * 16;
         if (wide != (other.width * 9 == other.height * 16)) return wide;
         if (preferFps) {

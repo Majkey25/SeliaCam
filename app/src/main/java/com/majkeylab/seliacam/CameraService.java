@@ -4,7 +4,6 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
 import android.os.*;
-import android.view.Surface;
 import java.io.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -13,7 +12,7 @@ public final class CameraService extends Service {
     private static final int NOTICE = 10;
     static volatile CameraService instance;
     static volatile int lastError;
-    static volatile Surface preview;
+    static volatile Capture.Preview preview;
     private SharedPreferences prefs;
     private volatile Link link;
     private volatile Capture capture;
@@ -125,7 +124,7 @@ public final class CameraService extends Service {
         }
     }
 
-    static void setPreview(Surface surface) {
+    static void setPreview(Capture.Preview surface) {
         preview = surface;
         CameraService service = instance;
         Capture current = service == null ? null : service.capture;

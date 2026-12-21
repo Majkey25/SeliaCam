@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     private View idleArt;
     private final Matrix transform = new Matrix();
     private final Matrix previousTransform = new Matrix();
-    private Surface surface;
+    private Capture.Preview surface;
     private boolean advanced;
     private final Runnable ticker = new Runnable() {
         public void run() { refresh(); main.postDelayed(this, 500); }
@@ -223,11 +223,9 @@ public final class MainActivity extends Activity {
         preview = new TextureView(this);
         preview.setOpaque(false);
         preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-            Surface target;
+            Capture.Preview target;
             public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
-                Settings s = new Settings(prefs);
-                texture.setDefaultBufferSize(s.width, s.height);
-                target = new Surface(texture);
+                target = new Capture.Preview(texture);
                 surface = target;
                 if (prefs.getBoolean("preview", true)) CameraService.setPreview(target);
             }
@@ -236,7 +234,7 @@ public final class MainActivity extends Activity {
                     CameraService.setPreview(null);
                     surface = null;
                 }
-                if (target != null) target.release();
+                if (target != null) target.surface.release();
                 return true;
             }
             public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h) {}
@@ -420,7 +418,8 @@ public final class MainActivity extends Activity {
                     cameraName(c.id), c.id, c.height, c.fps);
         }
         for (int i = 0; i < ids.size(); i++) labels[i+extra] = cameraName(ids.get(i)) + "  ·  " + ids.get(i);
-        int current = ids.indexOf(new Settings(prefs).camera) + extra;
+        int index = ids.indexOf(new Settings(prefs).camera);
+        int current = index < 0 ? -1 : index + extra;
         if (extra > 0) current = prefs.getInt("preset",current);
         new AlertDialog.Builder(this).setTitle(R.string.choose)
                 .setSingleChoiceItems(labels, current, (d, i) -> {
