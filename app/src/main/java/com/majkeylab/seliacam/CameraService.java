@@ -20,7 +20,7 @@ public final class CameraService extends Service {
     private volatile Settings settings;
     volatile int state = R.string.starting;
     volatile int width, height, fps;
-    volatile boolean hasFlash;
+    volatile boolean hasFlash, effects;
     volatile String address = "";
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -110,6 +110,11 @@ public final class CameraService extends Service {
     }
 
     void update(String key) {
+        if (Look.KEY.equals(key)) {
+            Capture current = capture;
+            if (current != null) current.updateLook();
+            return;
+        }
         settings = new Settings(prefs);
         if (key.equals("mic") || key.equals("reset")) foreground();
         if (key.equals("mode") || key.equals("reset")) {
@@ -148,11 +153,12 @@ public final class CameraService extends Service {
             wake.acquire(60_000L);
             long renew = SystemClock.elapsedRealtime() + 30_000L;
             status(R.string.connecting);
-            capture = new Capture(this, settings, new Capture.Listener() {
+            capture = new Capture(this, settings, prefs, new Capture.Listener() {
                 int count;
                 long last = SystemClock.elapsedRealtime();
-                @Override public void ready(int w, int h, boolean flash) {
+                @Override public void ready(int w, int h, boolean flash, boolean filtered) {
                     hasFlash = flash;
+                    effects = filtered;
                     width = w;
                     height = h;
                 }

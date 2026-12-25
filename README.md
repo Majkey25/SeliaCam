@@ -51,6 +51,21 @@ Video stays on the cable or local network. No account is needed. The microphone 
 
 [![Illustrated SeliaCam screens showing live controls, video settings and the Android camera naming dialog](docs/media/android.png)](docs/media/android.png)
 
+## Adjust the picture
+
+Tap **Picture** below the camera controls. Choose **Modern** for a slightly cooler picture under warm indoor lights. It reduces yellow, lifts shadows and adds a little contrast and sharpness. **Original** keeps the camera colors and is the default after an upgrade.
+
+| What you want | What to change |
+| --- | --- |
+| Less yellow without cooling the whole picture | Start with **Original**. In **Color**, move **Yellow** to the left. Try −25 first. |
+| A brighter face in a dim room | Try **Bright**, then adjust **Shadows** and **Highlights** in **Light**. |
+| A different style | Try **Vivid**, **Cinema**, **Warm**, **Cool** or **Mono**. |
+| Fine control | Adjust warmth, tint and saturation in **Color**, brightness and contrast in **Light**, or sharpness and vignette in **Detail**. |
+
+Moving a slider saves all current values in **Custom**. Try another preset and tap **Custom** to return. Editing another preset replaces that one saved combination. Tap a number to reset just that control to zero.
+
+Changes apply to both the live preview and the outgoing video. Opening **Picture** alone leaves the camera off. If the phone cannot apply filters at the selected resolution, SeliaCam shows a warning and uses the original picture. Try 720p on older phones. The 1.2 desktop receivers work with these controls.
+
 ## Windows setup
 
 1. For USB, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) first. Put ADB on PATH or use the standard Android SDK location. Enable USB debugging, connect a data cable and authorize only a computer you trust. Use one connected USB phone with the standard ADB shell.
@@ -92,7 +107,7 @@ Network pairing needs a private IPv4 address and TCP port 47562 reachable from t
 
 ## How the Windows receiver works
 
-The Android app sends Camera2 output to a MediaCodec input surface. It sends H.264 access units directly to the receiver. USB debugging uses an ADB connection to a local abstract socket restricted to the shell user. This mode opens no LAN listener. Network modes use TLS 1.2 with certificate pinning and a random client credential. The manual pairing PIN expires after two minutes or five attempts. Windows stores the credential with DPAPI for the current user.
+The Android app processes Camera2 frames with OpenGL ES on the phone and draws them to a MediaCodec input surface and the optional preview. It sends H.264 access units directly to the receiver. USB debugging uses an ADB connection to a local abstract socket restricted to the shell user. This mode opens no LAN listener. Network modes use TLS 1.2 with certificate pinning and a random client credential. The manual pairing PIN expires after two minutes or five attempts. Windows stores the credential with DPAPI for the current user.
 
 Windows Media Foundation decodes the video to a shared NV12 buffer. An in-process DirectShow filter publishes YUY2 to each viewer. A separate bounded ring buffer carries optional PCM audio. Local applications in the same Windows account are within the trust boundary. SeliaCam has no cloud service, analytics or recording feature. A client preview counts as camera use.
 
@@ -103,6 +118,15 @@ To remove the Windows component, close camera clients and the tray helper, run `
 ## Build and test
 
 Use JDK 17, Android SDK 36 and the included Gradle wrapper. Build a debug APK with `gradlew.bat :app:assembleDebug` or run `./gradlew :app:assembleDebug` on Linux. For release builds, run `gradlew.bat :app:assembleRelease :app:lintRelease` and sign the unsigned APK with your own Android signing key.
+
+To check the GPU on a connected Android test device, install the debug app and its test APK. The test passes synthetic color patches through the renderer and checks orientation, selective yellow reduction, presets and saved adjustments. It does not open the camera.
+
+```bat
+gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s SERIAL install -r -t app/build/outputs/apk/debug/app-debug.apk
+adb -s SERIAL install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s SERIAL shell am instrument -w com.majkeylab.seliacam.debug.test/com.majkeylab.seliacam.PictureTest
+```
 
 On Windows, install the Visual Studio C++ desktop build tools, Windows SDK and .NET Framework 4.8. Run `windows\build.cmd` from the repository root. The output is in `build\windows`. The client uses Windows components at runtime. FFmpeg and Python 3 are needed only for the synthetic decoder tests.
 

@@ -29,7 +29,9 @@ public final class MainActivity extends Activity {
     private final Matrix transform = new Matrix();
     private final Matrix previousTransform = new Matrix();
     private Capture.Preview surface;
-    private boolean advanced;
+    private enum Screen { HOME, SETTINGS, PICTURE }
+    private Screen screen = Screen.HOME;
+    private int toneGroup;
     private final Runnable ticker = new Runnable() {
         public void run() { refresh(); main.postDelayed(this, 500); }
     };
@@ -54,10 +56,13 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(flags);
         if (!lightTheme || Build.VERSION.SDK_INT >= 23) getWindow().setStatusBarColor(background);
         if (!lightTheme || Build.VERSION.SDK_INT >= 26) getWindow().setNavigationBarColor(background);
-        advanced = saved != null && saved.getBoolean("advanced");
+        if (saved != null) {
+            screen = Screen.valueOf(saved.getString("screen", Screen.HOME.name()));
+            toneGroup = saved.getInt("toneGroup");
+        }
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
-                    if (advanced) { advanced = false; show(); } else finish();
+                    if (screen != Screen.HOME) open(Screen.HOME); else finish();
                 });
         loadCameras();
         show();
@@ -81,7 +86,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
-        state.putBoolean("advanced", advanced);
+        state.putString("screen", screen.name());
+        state.putInt("toneGroup", toneGroup);
         super.onSaveInstanceState(state);
     }
     @Override protected void onStart() { super.onStart(); NameSocket.acquire(prefs); }
@@ -91,7 +97,12 @@ public final class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     @android.annotation.SuppressLint("GestureBackNavigation") // Legacy back for API 21 to 32.
     @Override public void onBackPressed() {
-        if (advanced) { advanced = false; show(); } else super.onBackPressed();
+        if (screen != Screen.HOME) open(Screen.HOME); else super.onBackPressed();
+    }
+
+    private void open(Screen value) {
+        screen = value;
+        show();
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -171,9 +182,11 @@ public final class MainActivity extends Activity {
         page.setPadding(dp(16), dp(8), dp(16), dp(12));
         scroll.addView(page, new FrameLayout.LayoutParams(dp(width), WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
         LinearLayout header = row(48, 0);
-        TextView title = text(advanced ? getString(R.string.settings) : "SeliaCam", 22, foreground);
+        boolean home = screen == Screen.HOME;
+        TextView title = text(home ? "SeliaCam" : getString(screen == Screen.PICTURE
+                ? R.string.picture : R.string.settings), 22, foreground);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        if (!advanced) {
+        if (home) {
             Drawable mark = getDrawable(R.drawable.brand_legacy);
             mark.setBounds(0,0,dp(32),dp(32));
             title.setCompoundDrawables(mark, null, null, null);
@@ -183,18 +196,15 @@ public final class MainActivity extends Activity {
         ImageButton next = new ImageButton(this);
         next.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
                 lightTheme ? 0x19000000 : 0x33ffffff), box(panelColor, 14), null));
-        next.setImageResource(advanced ? R.drawable.ic_check : R.drawable.ic_settings);
+        next.setImageResource(home ? R.drawable.ic_settings : R.drawable.ic_check);
         next.setColorFilter(foreground);
         next.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int inset = dp(13);
         next.setPadding(inset, inset, inset, inset);
-        next.setOnClickListener(v -> {
-            advanced = !advanced;
-            show();
-        });
-        next.setContentDescription(getString(advanced ? R.string.close : R.string.settings));
+        next.setOnClickListener(v -> open(home ? Screen.SETTINGS : Screen.HOME));
+        next.setContentDescription(getString(home ? R.string.settings : R.string.close));
         header.addView(next, dp(48), dp(48));
-        if (advanced) settings();
+        if (screen == Screen.SETTINGS) settings();
         else {
             controls(width - 32);
             LinearLayout.LayoutParams dock = new LinearLayout.LayoutParams(dp(width - 32), dp(56));
@@ -206,7 +216,7 @@ public final class MainActivity extends Activity {
         refresh();
     }
 
-    private void controls(int width) {
+    private void connectionModes() {
         int mode = prefs.getInt("mode", 0);
         LinearLayout modes = row(50, 12);
         modes.setBackground(box(panelColor, 17));
@@ -224,6 +234,10 @@ public final class MainActivity extends Activity {
             t.setSelected(mode == i);
             cell(modes, t);
         }
+    }
+
+    private void controls(int width) {
+        if (screen == Screen.HOME) connectionModes();
         FrameLayout panel = new FrameLayout(this);
         panel.setBackground(box(0xff14201f, 20));
         panel.setClipToOutline(true);
@@ -264,6 +278,20 @@ public final class MainActivity extends Activity {
         stats.setMargins(0,0,dp(12),dp(12));
         panel.addView(info, stats);
 
+        if (screen == Screen.PICTURE) new PictureControls();
+        else cameraControls();
+
+        action = button("", R.drawable.ic_play, this::toggle);
+        action.setTextSize(17);
+        action.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob) -> centerIcon((TextView)v));
+        helper = text("", 13, muted);
+        helper.setLineSpacing(dp(2), 1);
+        add(helper, WRAP_CONTENT, 13);
+        pair = button(getString(R.string.pair_now), R.drawable.ic_lock, this::pair);
+        add(pair, 48, 10);
+    }
+
+    private void cameraControls() {
         LinearLayout tools = row(66, 12);
         lens = button("", R.drawable.ic_switchcam, this::chooseLens);
         light = button("", R.drawable.ic_torch, this::chooseLight);
@@ -285,24 +313,134 @@ public final class MainActivity extends Activity {
             cell(tools, tool);
         }
         updateButtons();
+        Look look = new Look(prefs);
+        TextView picture = button(getString(R.string.picture) + "    " + getString(look.preset.label),
+                R.drawable.ic_tune, () -> open(Screen.PICTURE));
+        picture.setGravity(Gravity.CENTER_VERTICAL);
+        picture.setPadding(dp(16), 0, dp(16), 0);
+        picture.setCompoundDrawablePadding(dp(10));
+        add(picture, 48, 10);
         CameraCharacteristics c = cameras.get(new Settings(prefs).camera);
         Float maxZoom = c == null ? null : c.get(SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
         Range<Integer> ev = c == null ? null : c.get(CONTROL_AE_COMPENSATION_RANGE);
         if (maxZoom != null && maxZoom > 1) slider("zoom", R.string.zoom, R.drawable.ic_zoom, 10, (int)(Math.min(10, maxZoom) * 10));
         if (ev != null && !ev.getLower().equals(ev.getUpper())) slider("ev", R.string.exposure, R.drawable.ic_sun, ev.getLower(), ev.getUpper());
 
-        action = button("", R.drawable.ic_play, this::toggle);
-        action.setTextSize(17);
-        action.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob) -> centerIcon((TextView)v));
-        helper = text("", 14, muted);
-        helper.setLineSpacing(dp(2), 1);
-        helper.setTextSize(13);
-        add(helper, WRAP_CONTENT, 13);
-        pair = button(getString(R.string.pair_now), R.drawable.ic_lock, this::pair);
-        add(pair, 48, 10);
+    }
+
+    private final class PictureControls {
+        private final java.text.NumberFormat numbers = java.text.NumberFormat.getIntegerInstance();
+        private final Look.Tone[][] groups = {
+                {Look.Tone.YELLOW, Look.Tone.TEMPERATURE, Look.Tone.TINT, Look.Tone.SATURATION},
+                {Look.Tone.BRIGHTNESS, Look.Tone.CONTRAST, Look.Tone.HIGHLIGHTS, Look.Tone.SHADOWS},
+                {Look.Tone.SHARPNESS, Look.Tone.VIGNETTE}
+        };
+        private final Map<Look.Preset, TextView> choices = new EnumMap<>(Look.Preset.class);
+        private final Map<Look.Tone, SeekBar> sliders = new EnumMap<>(Look.Tone.class);
+        private final TextView[] tabs = new TextView[groups.length];
+        private Look look = new Look(prefs);
+
+        PictureControls() {
+            LinearLayout row = null;
+            for (Look.Preset preset : Look.Preset.values()) {
+                if (preset.ordinal() % 3 == 0) row = row(46, row == null ? 12 : 6);
+                TextView choice = text(getString(preset.label), 13, foreground);
+                choice.setGravity(Gravity.CENTER);
+                choice.setOnClickListener(v -> {
+                    if (look.preset == preset) return;
+                    Look.select(prefs, preset);
+                    sync();
+                });
+                choices.put(preset, choice);
+                cell(row, choice);
+            }
+            LinearLayout switcher = row(48, 14);
+            switcher.setBackground(box(panelColor, 16));
+            switcher.setPadding(dp(3), dp(3), dp(3), dp(3));
+            int[] names = {R.string.colors, R.string.tones, R.string.detail};
+            for (int i = 0; i < tabs.length; i++) {
+                int group = i;
+                TextView tab = text(getString(names[i]), 14, muted);
+                tab.setGravity(Gravity.CENTER);
+                tab.setOnClickListener(v -> selectGroup(group));
+                cell(switcher, tab);
+                tabs[i] = tab;
+                for (Look.Tone tone : groups[i]) addSlider(tone);
+            }
+            selectGroup(toneGroup);
+            highlightPreset();
+        }
+
+        private void selectGroup(int group) {
+            toneGroup = group;
+            for (int i = 0; i < tabs.length; i++) {
+                mark(tabs[i], i == group);
+                for (Look.Tone tone : groups[i]) {
+                    View line = (View) sliders.get(tone).getParent();
+                    line.setVisibility(i == group ? View.VISIBLE : View.GONE);
+                }
+            }
+        }
+
+        private void mark(TextView view, boolean active) {
+            view.setSelected(active);
+            view.setTextColor(active ? accent : foreground);
+            view.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            view.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
+                    lightTheme ? 0x19000000 : 0x33ffffff), box(active ? selected : panelColor, 13), null));
+        }
+
+        private void highlightPreset() {
+            for (Look.Preset p : choices.keySet()) mark(choices.get(p), look.preset == p);
+            TextView custom = choices.get(Look.Preset.CUSTOM);
+            custom.setEnabled(Look.hasCustom(prefs));
+            custom.setAlpha(custom.isEnabled() ? 1f : .45f);
+        }
+
+        private void sync() {
+            Look.Preset previous = look.preset;
+            look = new Look(prefs);
+            if (previous != look.preset) highlightPreset();
+            for (Look.Tone t : sliders.keySet()) sliders.get(t).setProgress((look.get(t) - t.min) / Look.STEP);
+            changed(Look.KEY);
+        }
+
+        private void addSlider(Look.Tone tone) {
+            LinearLayout line = row(48, 1);
+            String name = getString(tone.label);
+            line.addView(text(name, 13, foreground), dp(84), MATCH_PARENT);
+            TextView number = text(numbers.format(look.get(tone)), 14, accent);
+            number.setGravity(Gravity.CENTER);
+            number.setContentDescription(getString(R.string.reset_value, name, number.getText()));
+            number.setOnClickListener(v -> adjust(tone, 0));
+            SeekBar seek = new SeekBar(MainActivity.this);
+            seek.setContentDescription(name);
+            seek.setMax((100 - tone.min) / Look.STEP);
+            seek.setProgress((look.get(tone) - tone.min) / Look.STEP);
+            seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(SeekBar bar, int progress, boolean user) {
+                    int value = tone.min + progress * Look.STEP;
+                    number.setText(numbers.format(value));
+                    number.setContentDescription(getString(R.string.reset_value, name, number.getText()));
+                    if (user) adjust(tone, value);
+                }
+                public void onStartTrackingTouch(SeekBar bar) {}
+                public void onStopTrackingTouch(SeekBar bar) {}
+            });
+            sliders.put(tone, seek);
+            cell(line, seek);
+            line.addView(number, dp(48), MATCH_PARENT);
+        }
+
+        private void adjust(Look.Tone tone, int value) {
+            if (value == look.get(tone)) return;
+            look.adjust(prefs, tone, value);
+            sync();
+        }
     }
 
     private void updateButtons() {
+        if (screen != Screen.HOME) return;
         Settings s = new Settings(prefs);
         lens.setText(cameraName(s.camera));
         style(lens, R.drawable.ic_switchcam, foreground, panelColor, true);
@@ -324,16 +462,20 @@ public final class MainActivity extends Activity {
     }
 
     private void refresh() {
-        if (advanced) return;
+        if (screen == Screen.SETTINGS) return;
         CameraService service = CameraService.instance;
         boolean running = service != null;
         int state = running ? service.state : CameraService.lastError == 0 ? R.string.off : CameraService.lastError;
         boolean live = state == R.string.live;
-        replace(status, "●  " + getString(state));
-        status.setTextColor(live ? 0xff69e5b9 : state == R.string.camera_error ? 0xffffac99 : Color.WHITE);
         Settings s = new Settings(prefs);
+        boolean micError = live && s.mic && service.micError;
+        String audio = screen == Screen.PICTURE && s.mic
+                ? "  ·  " + getString(micError ? R.string.mic_error : R.string.mic_on) : "";
+        replace(status, "●  " + getString(state) + audio);
+        status.setTextColor(micError || state == R.string.camera_error ? 0xffffac99
+                : live ? 0xff69e5b9 : Color.WHITE);
         boolean visible = live && prefs.getBoolean("preview", true);
-        if (visible) fitPreview(s, service.width, service.height);
+        if (visible) fitPreview(s, service.width, service.height, service.effects);
         preview.setAlpha(visible ? 1 : 0);
         idleArt.setVisibility(visible ? View.INVISIBLE : View.VISIBLE);
         info.setTextColor(Color.WHITE);
@@ -347,22 +489,34 @@ public final class MainActivity extends Activity {
             if (action.getWidth() > 0) centerIcon(action);
         }
         int mode = prefs.getInt("mode", 0);
-        pair.setVisibility(mode != 0 && state == R.string.waiting ? View.VISIBLE : View.GONE);
-        String hint = live ? getString(s.mic && service.micError ? R.string.mic_error : R.string.background)
+        pair.setVisibility(screen == Screen.HOME && mode != 0 && state == R.string.waiting ? View.VISIBLE : View.GONE);
+        if (micError || live && !service.effects) {
+            helper.setTextColor(error);
+            String warning = micError ? getString(R.string.mic_error) : "";
+            if (!service.effects) warning += (micError ? "\n" : "") + getString(R.string.effects_error);
+            replace(helper, warning);
+            return;
+        }
+        helper.setTextColor(muted);
+        if (screen == Screen.PICTURE) {
+            replace(helper, getString(R.string.picture_help));
+            return;
+        }
+        String hint = live ? getString(R.string.background)
                 : getString(mode == 0 ? R.string.usb_help : mode == 1 ? R.string.wifi_help : R.string.tether_help);
         replace(helper, hint + (running && !service.address.isEmpty() ? "\n" + service.address : ""));
     }
 
-    // TextureView pre-rotates the sensor and mirrors selfie cameras, then stretches
-    // that buffer to the view. Undo those steps before applying the PC transform.
-    private void fitPreview(Settings s, int w, int h) {
+    // Only the direct Camera2 path applies sensor rotation and selfie mirroring.
+    // The renderer writes the same unrotated pixels to both surfaces.
+    private void fitPreview(Settings s, int w, int h, boolean rendered) {
         float vw = preview.getWidth(), vh = preview.getHeight();
         if (vw == 0 || vh == 0 || w == 0 || h == 0) return;
         CameraCharacteristics camera = cameras.get(s.camera);
         if (camera == null) return;
         Integer angle = camera.get(SENSOR_ORIENTATION);
-        int sensor = angle == null ? 0 : angle;
-        boolean front = Integer.valueOf(LENS_FACING_FRONT).equals(camera.get(LENS_FACING));
+        int sensor = rendered || angle == null ? 0 : angle;
+        boolean front = !rendered && Integer.valueOf(LENS_FACING_FRONT).equals(camera.get(LENS_FACING));
         boolean swap = sensor % 180 != 0;
         float scale = s.rotation % 180 == 0 ? Math.min(vw/w, vh/h) : Math.min(vw/h, vh/w);
         float x = vw / 2, y = vh / 2;

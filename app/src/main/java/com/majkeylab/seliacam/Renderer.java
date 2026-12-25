@@ -1,0 +1,319 @@
+package com.majkeylab.seliacam;
+
+import android.graphics.SurfaceTexture;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLExt;
+import android.opengl.EGLSurface;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.util.Size;
+import android.view.Surface;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.util.concurrent.CountDownLatch;
+
+import static com.majkeylab.seliacam.Look.Tone.*;
+
+/**
+ * Draws each camera frame with the current look into the encoder and the preview.
+ * It has its own thread because a full encoder blocks the swap until its output is read.
+ */
+final class Renderer implements AutoCloseable {
+    interface Listener { void failed(Exception e, boolean submitted); }
+
+    private static final int EGL_RECORDABLE_ANDROID = 0x3142;
+
+    private static final String VERTEX = """
+            attribute vec2 corner;
+            uniform vec4 crop;
+            varying vec2 uv;
+            varying vec2 place;
+            void main() {
+                place = corner;
+                uv = crop.xy + crop.zw * vec2(corner.x + 1.0, 1.0 - corner.y) * 0.5;
+                gl_Position = vec4(corner, 0.0, 1.0);
+            }
+            """;
+
+    // The four tone curves preserve black and white. Apply them before adjusting chroma.
+    private static final String FRAGMENT = """
+            #extension GL_OES_EGL_image_external : require
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
+            precision mediump float;
+            #endif
+            varying vec2 uv;
+            varying vec2 place;
+            uniform samplerExternalOES frame;
+            uniform vec2 texel;
+            uniform vec3 balance;
+            uniform vec4 curve;
+            uniform vec2 color;
+            uniform vec2 detail;
+            const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+
+            void main() {
+                vec3 c = texture2D(frame, uv).rgb;
+                if (detail.x > 0.0) {
+                    vec3 around = texture2D(frame, uv + vec2(texel.x, 0.0)).rgb
+                            + texture2D(frame, uv - vec2(texel.x, 0.0)).rgb
+                            + texture2D(frame, uv + vec2(0.0, texel.y)).rgb
+                            + texture2D(frame, uv - vec2(0.0, texel.y)).rgb;
+                    c += dot(c - around * 0.25, LUMA) * detail.x;
+                }
+                // Blown highlights carry no color, so leave them white.
+                float blown = smoothstep(0.9, 1.0, min(c.r, min(c.g, c.b)));
+                c = clamp(c * mix(balance, vec3(1.0), blown), 0.0, 1.0);
+
+                c += curve.x * c * (1.0 - c);
+                c += curve.y * (c * c * (3.0 - 2.0 * c) - c);
+                c += curve.z * c * c * c * (1.0 - c);
+                vec3 dark = 1.0 - c;
+                c += curve.w * c * dark * dark * dark;
+
+                float y = dot(c, LUMA);
+                // Yellow has similar red and green and less blue. Fade out toward orange,
+                // green and neutral grays. Change chroma without shifting hue or luma.
+                float yellow = min(c.r, c.g) - c.b;
+                float mask = smoothstep(0.0, 0.05, yellow)
+                        * (1.0 - smoothstep(0.12, 0.95, abs(c.r - c.g) / max(yellow, 0.01)));
+                c = mix(vec3(y), c, color.x * (1.0 + color.y * mask));
+
+                c *= 1.0 - detail.y * smoothstep(0.3, 2.0, dot(place, place));
+                gl_FragColor = vec4(c, 1.0);
+            }
+            """;
+
+    private final HandlerThread thread = new HandlerThread("SeliaCam render");
+    private final Handler handler;
+    private final Listener listener;
+    private final Size size;
+    private volatile boolean closed;
+    private boolean drawPending, submitted;
+    private long lastTimestamp;
+
+    private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
+    private EGLContext context = EGL14.EGL_NO_CONTEXT;
+    private EGLConfig config;
+    private EGLSurface encoder = EGL14.EGL_NO_SURFACE, screen = EGL14.EGL_NO_SURFACE;
+    private SurfaceTexture camera;
+    private Surface input;
+    private int texture, crop, balance, curve, color, detail;
+    private final float[] matrix = new float[16];
+    // glVertexAttribPointer reads the client buffer on every draw.
+    private final FloatBuffer corners = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
+
+    Renderer(Size size, Surface output, Look look, Listener listener) throws IOException {
+        this.size = size;
+        this.listener = listener;
+        thread.start();
+        handler = new Handler(thread.getLooper());
+        CountDownLatch done = new CountDownLatch(1);
+        Exception[] error = new Exception[1];
+        handler.post(() -> {
+            try {
+                open(output);
+                apply(look);
+            } catch (IOException | RuntimeException e) {
+                error[0] = e;
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            done.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            error[0] = e;
+        }
+        if (error[0] != null) {
+            close();
+            throw new IOException("Graphics unavailable", error[0]);
+        }
+    }
+
+    Surface input() { return input; }
+
+    void look(Look value) { handler.post(() -> { if (!closed) apply(value); }); }
+
+    /** The UI owns this surface. Removing it leaves the encoder running. */
+    void preview(Capture.Preview value) {
+        handler.post(() -> {
+            if (closed) return;
+            dropPreview();
+            if (value == null || !value.surface.isValid()) return;
+            try {
+                value.texture.setDefaultBufferSize(size.getWidth(), size.getHeight());
+                screen = window(value.surface);
+                current(screen);
+                // The screen may stop reading at any time. Replace its frames instead of waiting.
+                EGL14.eglSwapInterval(display, 0);
+                current(encoder);
+            } catch (IOException | RuntimeException e) {
+                dropPreview();
+            }
+        });
+    }
+
+    private void open(Surface output) throws IOException {
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        int[] version = new int[2];
+        check(EGL14.eglInitialize(display, version, 0, version, 1));
+        EGLConfig[] configs = new EGLConfig[1];
+        int[] count = new int[1];
+        check(EGL14.eglChooseConfig(display, new int[]{
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL_RECORDABLE_ANDROID, 1, EGL14.EGL_NONE
+        }, 0, configs, 0, 1, count, 0) && count[0] > 0);
+        config = configs[0];
+        context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT,
+                new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+        check(context != EGL14.EGL_NO_CONTEXT);
+        encoder = window(output);
+        current(encoder);
+
+        int program = GLES20.glCreateProgram();
+        GLES20.glAttachShader(program, shader(GLES20.GL_VERTEX_SHADER, VERTEX));
+        GLES20.glAttachShader(program, shader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT));
+        GLES20.glLinkProgram(program);
+        int[] status = new int[1];
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, status, 0);
+        if (status[0] == 0) throw new IOException(GLES20.glGetProgramInfoLog(program));
+        GLES20.glUseProgram(program);
+        crop = GLES20.glGetUniformLocation(program, "crop");
+        balance = GLES20.glGetUniformLocation(program, "balance");
+        curve = GLES20.glGetUniformLocation(program, "curve");
+        color = GLES20.glGetUniformLocation(program, "color");
+        detail = GLES20.glGetUniformLocation(program, "detail");
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "texel"),
+                1f / size.getWidth(), 1f / size.getHeight());
+        corners.put(new float[]{-1, -1, 1, -1, -1, 1, 1, 1}).position(0);
+        int corner = GLES20.glGetAttribLocation(program, "corner");
+        GLES20.glEnableVertexAttribArray(corner);
+        GLES20.glVertexAttribPointer(corner, 2, GLES20.GL_FLOAT, false, 0, corners);
+        GLES20.glViewport(0, 0, size.getWidth(), size.getHeight());
+
+        int[] names = new int[1];
+        GLES20.glGenTextures(1, names, 0);
+        texture = names[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture);
+        for (int filter : new int[]{GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_TEXTURE_MAG_FILTER}) {
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, filter, GLES20.GL_LINEAR);
+        }
+        for (int wrap : new int[]{GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_TEXTURE_WRAP_T}) {
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, wrap, GLES20.GL_CLAMP_TO_EDGE);
+        }
+        camera = new SurfaceTexture(texture);
+        camera.setDefaultBufferSize(size.getWidth(), size.getHeight());
+        camera.setOnFrameAvailableListener(t -> {
+            if (closed || drawPending) return;
+            drawPending = true;
+            handler.post(this::draw);
+        }, handler);
+        input = new Surface(camera);
+    }
+
+    private static int shader(int type, String source) throws IOException {
+        int id = GLES20.glCreateShader(type);
+        GLES20.glShaderSource(id, source);
+        GLES20.glCompileShader(id);
+        int[] status = new int[1];
+        GLES20.glGetShaderiv(id, GLES20.GL_COMPILE_STATUS, status, 0);
+        if (status[0] == 0) throw new IOException(GLES20.glGetShaderInfoLog(id));
+        return id;
+    }
+
+    private void apply(Look look) {
+        float warm = look.get(TEMPERATURE) / 100f, tint = look.get(TINT) / 100f;
+        float red = 1 + .18f * warm + .04f * tint, green = 1 - .1f * tint, blue = 1 - .25f * warm + .04f * tint;
+        float luma = .299f * red + .587f * green + .114f * blue;
+        GLES20.glUniform3f(balance, red / luma, green / luma, blue / luma);
+        GLES20.glUniform4f(curve, look.get(BRIGHTNESS) / 100f, look.get(CONTRAST) / 100f,
+                look.get(HIGHLIGHTS) / 100f, look.get(SHADOWS) / 100f);
+        GLES20.glUniform2f(color, 1 + look.get(SATURATION) / 100f, look.get(YELLOW) / 100f);
+        GLES20.glUniform2f(detail, look.get(SHARPNESS) / 50f, look.get(VIGNETTE) / 125f);
+    }
+
+    private void draw() {
+        drawPending = false;
+        if (closed) return;
+        try {
+            camera.updateTexImage();
+            long timestamp = camera.getTimestamp();
+            if (submitted && timestamp == lastTimestamp) return;
+            // The matrix also rotates the sensor upright. The receiver expects raw sensor
+            // orientation, so keep only the valid buffer area that the matrix describes.
+            camera.getTransformMatrix(matrix);
+            float left = matrix[12] + Math.min(0, matrix[0]) + Math.min(0, matrix[4]);
+            float top = matrix[13] + Math.min(0, matrix[1]) + Math.min(0, matrix[5]);
+            GLES20.glUniform4f(crop, left, top, Math.abs(matrix[0]) + Math.abs(matrix[4]),
+                    Math.abs(matrix[1]) + Math.abs(matrix[5]));
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            EGLExt.eglPresentationTimeANDROID(display, encoder, timestamp);
+            check(EGL14.eglSwapBuffers(display, encoder));
+            submitted = true;
+            lastTimestamp = timestamp;
+            if (screen == EGL14.EGL_NO_SURFACE) return;
+            try {
+                current(screen);
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+                check(EGL14.eglSwapBuffers(display, screen));
+                current(encoder);
+            } catch (IOException gone) {
+                dropPreview();
+            }
+        } catch (IOException | RuntimeException e) {
+            if (!closed) {
+                closed = true;
+                listener.failed(e, submitted);
+            }
+        }
+    }
+
+    private EGLSurface window(Surface target) throws IOException {
+        EGLSurface surface = EGL14.eglCreateWindowSurface(display, config, target, new int[]{EGL14.EGL_NONE}, 0);
+        check(surface != null && surface != EGL14.EGL_NO_SURFACE);
+        return surface;
+    }
+
+    private void current(EGLSurface surface) throws IOException {
+        check(EGL14.eglMakeCurrent(display, surface, surface, context));
+    }
+
+    private void dropPreview() {
+        EGL14.eglMakeCurrent(display, encoder, encoder, context);
+        if (screen != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, screen);
+        screen = EGL14.EGL_NO_SURFACE;
+    }
+
+    private static void check(boolean ok) throws IOException {
+        if (!ok) throw new IOException("EGL error 0x" + Integer.toHexString(EGL14.eglGetError()));
+    }
+
+    /** Release the encoder first. That unblocks a swap that waits for it. */
+    @Override public void close() {
+        closed = true;
+        handler.post(() -> {
+            if (input != null) input.release();
+            if (camera != null) camera.release();
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+                if (screen != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, screen);
+                if (encoder != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, encoder);
+                if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context);
+                EGL14.eglTerminate(display);
+                EGL14.eglReleaseThread();
+            }
+        });
+        thread.quitSafely();
+    }
+}

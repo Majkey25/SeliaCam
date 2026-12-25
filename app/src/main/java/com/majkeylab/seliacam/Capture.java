@@ -2,6 +2,7 @@ package com.majkeylab.seliacam;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
@@ -35,7 +36,7 @@ final class Capture implements AutoCloseable {
     interface Listener {
         void frame(byte[] annexB, long ptsUs) throws IOException;
         void error(String message);
-        void ready(int width, int height, boolean flashAvailable);
+        void ready(int width, int height, boolean flashAvailable, boolean effects);
     }
 
     private final CameraManager manager;
@@ -51,6 +52,8 @@ final class Capture implements AutoCloseable {
     private CameraCaptureSession session;
     private MediaCodec encoder;
     private Surface input;
+    private Renderer renderer;
+    private final SharedPreferences prefs;
     private Preview preview;
 
     static final class Preview {
@@ -66,9 +69,10 @@ final class Capture implements AutoCloseable {
     private boolean opening, configuring, flash, ready, warmedUp, focusLocked;
     private LowLight automatic;
 
-    Capture(Context context, Settings settings, Listener listener) {
+    Capture(Context context, Settings settings, SharedPreferences prefs, Listener listener) {
         manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
         this.settings = settings;
+        this.prefs = prefs;
         this.listener = listener;
     }
 
@@ -87,6 +91,22 @@ final class Capture implements AutoCloseable {
             flash = Boolean.TRUE.equals(info.get(FLASH_INFO_AVAILABLE))
                     && Integer.valueOf(LENS_FACING_BACK).equals(info.get(LENS_FACING));
             prepareEncoder();
+            if (closed) return;
+            Size[] textures = info.get(SCALER_STREAM_CONFIGURATION_MAP).getOutputSizes(SurfaceTexture.class);
+            if (textures != null && Arrays.asList(textures).contains(size)) {
+                try {
+                    renderer = new Renderer(size, input, new Look(prefs), (e, submitted) -> handler.post(() -> {
+                        if (closed || renderer == null) return;
+                        if (submitted) fail(e);
+                        else retryDirect();
+                    }));
+                    renderer.preview(preview);
+                } catch (IOException unavailable) {
+                    // A partially initialized EGL window may still own the old surface.
+                    releaseEncoder();
+                    prepareEncoder();
+                }
+            }
             if (closed) return;
             manager.openCamera(settings.camera, devices, handler);
             opening = true;
@@ -160,13 +180,20 @@ final class Capture implements AutoCloseable {
         });
     }
 
+    synchronized void updateLook() {
+        if (handler != null && !closed) handler.post(() -> {
+            if (renderer != null) renderer.look(new Look(prefs));
+        });
+    }
+
     // The UI owns this surface. Removing it must leave the encoder running.
     synchronized void preview(Preview value) {
         if (handler == null) preview = value;
         else if (!closed) handler.post(() -> {
             if (value == preview) return;
             preview = value;
-            configure();
+            if (renderer != null) renderer.preview(value);
+            else configure();
         });
     }
 
@@ -174,18 +201,18 @@ final class Capture implements AutoCloseable {
     private void configure() {
         if (closed || configuring || device == null) return;
         if (preview != null && !preview.surface.isValid()) preview = null;
-        Preview target = preview;
+        Preview target = renderer == null ? preview : null;
         configuring = true;
         session = null;
         try {
             if (target != null) target.texture.setDefaultBufferSize(size.getWidth(), size.getHeight());
-            device.createCaptureSession(target == null ? Collections.singletonList(input)
+            device.createCaptureSession(target == null ? Collections.singletonList(cameraTarget())
                     : Arrays.asList(input, target.surface), new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession next) {
                     if (closed) return;
                     configuring = false;
                     session = next;
-                    if (preview != target) configure();
+                    if (renderer == null && preview != target) configure();
                     else apply();
                 }
 
@@ -198,9 +225,27 @@ final class Capture implements AutoCloseable {
         }
     }
 
+    private Surface cameraTarget() { return renderer == null ? input : renderer.input(); }
+
+    // Before sending the first frame we can still switch to the original path
+    // without changing the format of an active stream.
+    private void retryDirect() {
+        if (session != null) session.close();
+        session = null;
+        ready = false;
+        releaseEncoder();
+        try {
+            prepareEncoder();
+            configure();
+        } catch (IOException | RuntimeException unavailable) {
+            fail(unavailable);
+        }
+    }
+
     private void retryWithoutPreview(Preview target, Exception e) {
         configuring = false;
-        if (target == null) fail(e);
+        if (renderer != null && !ready && !closed) retryDirect();
+        else if (target == null || renderer != null) fail(e);
         else {
             if (preview == target) preview = null;
             configure();
@@ -244,8 +289,8 @@ final class Capture implements AutoCloseable {
         if (closed || session == null) return;
         try {
             CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
-            request.addTarget(input);
-            if (preview != null) request.addTarget(preview.surface);
+            request.addTarget(cameraTarget());
+            if (renderer == null && preview != null) request.addTarget(preview.surface);
             request.set(CONTROL_AE_MODE, CONTROL_AE_MODE_ON);
             if (flash) {
                 if (!settings.torch || !settings.autoTorch) automatic = null;
@@ -290,9 +335,11 @@ final class Capture implements AutoCloseable {
             }
             if (!ready) {
                 ready = true;
-                listener.ready(size.getWidth(), size.getHeight(), flash);
+                listener.ready(size.getWidth(), size.getHeight(), flash, renderer != null);
                 // Allow AF/AWB to converge before applying persisted locks.
+                MediaCodec active = encoder;
                 handler.postDelayed(() -> {
+                    if (closed || encoder != active) return;
                     warmedUp = true;
                     if (settings.lockFocus || settings.lockWhiteBalance) apply();
                 }, 1000);
@@ -355,6 +402,8 @@ final class Capture implements AutoCloseable {
 
     private void releaseEncoder() {
         if (encoder != null) encoder.release();
+        if (renderer != null) renderer.close();
+        renderer = null;
         if (input != null) input.release();
         encoder = null;
         input = null;
