@@ -116,12 +116,19 @@ static void timing() {
     assert(sampleTime(video, video + ms, video, false) == video);
     auto late = video + 600 * ms;
     assert(sampleTime(video, late, video, false) == late);
+    assert(nextTime(late, late + ms, video, false) == late + video);
+    LONGLONG slow = 0;
+    for (int i = 0; i < 25; ++i) {
+        auto slot = sampleTime(slow, slow, video, false);
+        slow = nextTime(slot, slow + 40 * ms, video, false);
+    }
+    assert(slow == 1000 * ms);
     assert(sampleTime(audio, audio + 600 * ms, audio, true) == audio + 600 * ms);
     LONGLONG due = 0, now = 0;
     int blocks = 0;
     while (now < 1000 * ms) {
         if (blocks == 5) now += 45 * ms;
-        due = sampleTime(due, now, audio, true) + audio;
+        due = nextTime(sampleTime(due, now, audio, true), now, audio, true);
         now = std::max(now, due);
         ++blocks;
     }
@@ -177,12 +184,17 @@ static void audio() {
     write(blockBytes, 3);
     for (int i = 1; i <= 3; ++i) {
         assert(cursor.copy(ring, 1000, block));
+        assert(cursor.canCatchUp() == (i > 1));
         for (BYTE b : block) assert(b == i);
     }
     assert(!cursor.copy(ring, 1020, block)); // An underrun must not replay old speech.
     write(int(sizeof(ring.pcm)) - 3 * blockBytes - 24, 4);
     write(3 * blockBytes, 5);
     assert(cursor.copy(ring, 1040, block)); // Skip the backlog. This block wraps.
+    assert(!cursor.canCatchUp());
+    write(5 * blockBytes, 5);
+    assert(cursor.copy(ring, 1085, block));
+    assert(sampleTime(0, 850000, 200000, cursor.canCatchUp()) == 850000);
     for (BYTE b : block) assert(b == 5);
     assert(!cursor.copy(ring, 1501, block));
     ring.written = 0;

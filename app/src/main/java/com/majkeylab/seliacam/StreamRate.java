@@ -6,7 +6,7 @@ final class StreamRate {
     private int target;
     private long start = -1, bytes, busy;
     private int frames, stalls, clearWindows;
-    private boolean previousBusy;
+    private boolean previousBusy, previousPlateau;
     private int fps, kbps;
     private int beforeCutFps, beforeCutKbps;
 
@@ -37,21 +37,24 @@ final class StreamRate {
         // A single slow key frame or a slow camera is not evidence of link congestion.
         // Back off only when writes repeatedly block the encoder. Recover more slowly.
         boolean congested = busy * 4 >= elapsed * 3;
-        if (!congested) beforeCutKbps = 0;
         if (congested && (stalls >= 3 || previousBusy)) {
             // A receiver limited by frames per second can stay blocked even with
-            // smaller packets. Stop cutting when only throughput went down.
-            boolean plateau = beforeCutKbps > 0 && Math.abs(fps - beforeCutFps) <= 1
+            // smaller packets. Confirm twice, since a link slowdown can coincide
+            // with the first cut. Keep the comparison across borderline windows.
+            boolean plateau = beforeCutKbps > 0 && Math.abs(fps - beforeCutFps) <= (fps >= 15 ? 1 : 0)
                     && kbps * 10L < beforeCutKbps * 9L;
-            if (!plateau) {
+            if (!plateau || !previousPlateau) {
                 beforeCutFps = fps;
                 beforeCutKbps = kbps;
                 target = Math.min(ceiling, Math.max(1_000_000, target * 3 / 4));
             }
+            previousPlateau = plateau;
             clearWindows = 0;
         } else if (target < ceiling && busy * 2 < elapsed && stalls < 3) {
             if (++clearWindows >= 5) {
                 target = Math.min(ceiling, target + Math.max(250_000, target / 8));
+                beforeCutKbps = 0;
+                previousPlateau = false;
                 clearWindows = 0;
             }
         } else {

@@ -266,10 +266,11 @@ def stream(sock, name, args):
                         audio = stack.enter_context(sd.RawOutputStream(
                             device=args.audio_output, channels=1, samplerate=48000, dtype="int16",
                             blocksize=960))
-                    # The same thread reads video and sends heartbeats. Drop late audio
-                    # when the device cannot accept the entire mono PCM16 packet now.
-                    if audio.write_available >= len(data) // 2:
-                        audio.write(bytes(data))
+                    # The same thread reads video and sends heartbeats. Keep only
+                    # the newest mono PCM16 samples the device can accept now.
+                    capacity = audio.write_available * 2
+                    if capacity > 0:
+                        audio.write(data[-capacity:])
                 continue
             for frame in decoder.decode(av.Packet(data)):
                 if camera is None:

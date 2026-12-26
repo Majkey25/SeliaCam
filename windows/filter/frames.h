@@ -24,8 +24,12 @@ inline bool freshAt(ULONGLONG now, ULONGLONG frame) {
 
 // Use the latest video after a missed slot. Audio can catch up a short scheduling
 // delay from its ring, but must resync before the ring's backlog limit.
-inline LONGLONG sampleTime(LONGLONG due, LONGLONG now, LONGLONG period, bool audio) {
-    return now - due >= (audio ? 5 * period : period) ? now : due;
+inline LONGLONG sampleTime(LONGLONG due, LONGLONG wake, LONGLONG period, bool catchUp) {
+    return wake - due >= (catchUp ? 3 * period : period) ? wake : due;
+}
+
+inline LONGLONG nextTime(LONGLONG slot, LONGLONG now, LONGLONG period, bool audio) {
+    return audio ? slot + period : std::max(slot + period, now);
 }
 
 inline void black(BYTE* dest, Mode out) {
@@ -325,9 +329,12 @@ constexpr int blockBytes = 48000 * 2 / 50; // 20 ms of 16-bit mono PCM
 // fresh audio at startup or after starvation and skip a backlog over 120 ms.
 class AudioCursor {
     ULONGLONG consumed = 0, previous = 0;
-    bool playing = false;
+    bool playing = false, continuous = false;
 public:
+    bool canCatchUp() const { return continuous; }
+
     bool copy(const SharedAudio& ring, ULONGLONG now, BYTE* dst) {
+        continuous = false;
         constexpr size_t size = sizeof(ring.pcm);
         static_assert(size >= 6 * blockBytes);
         ULONGLONG end = ring.written;
@@ -344,7 +351,7 @@ public:
             if (available < 3 * blockBytes) return false;
             consumed = end - 3 * blockBytes;
             playing = true;
-        }
+        } else continuous = true;
         size_t start = consumed % size;
         size_t first = std::min<size_t>(size - start, blockBytes);
         memcpy(dst, ring.pcm + start, first);
@@ -358,10 +365,12 @@ class AudioReader {
     Channel<SharedAudio> source{kAudioMutex, kAudioMap};
     AudioCursor cursor;
 public:
-    void read(BYTE* dest) {
-        if (!source.locked([&](SharedAudio& audio, ULONGLONG now) {
+    bool read(BYTE* dest) {
+        bool copied = source.locked([&](SharedAudio& audio, ULONGLONG now) {
             return cursor.copy(audio, now, dest);
-        })) ZeroMemory(dest, blockBytes);
+        });
+        if (!copied) ZeroMemory(dest, blockBytes);
+        return copied && cursor.canCatchUp();
     }
 };
 } // namespace selia

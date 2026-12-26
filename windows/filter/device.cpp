@@ -362,14 +362,17 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
             if (hr == S_OK && sample) {
                 BYTE* data = nullptr;
                 if (FAILED(sample->GetPointer(&data)) || !data || sample->GetSize() < mode.bytes()) break;
-                if (mode.audio) audio->read(data);
+                // Charge conversion time to this slot, even if it takes an entire period.
+                auto wake = elapsed();
+                bool catchUp = false;
+                if (mode.audio) catchUp = audio->read(data);
                 else {
                     // Spend only spare time in this slot. A late host never waits for a new frame.
-                    auto spare = due + mode.period - elapsed() - 150'000;
+                    auto spare = due + mode.period - wake - 150'000;
                     DWORD grace = DWORD(std::clamp<REFERENCE_TIME>(spare / 10'000, 0, 12));
                     if (video->read(data, mode.video, grace, timer)) startReceiver();
                 }
-                auto slot = sampleTime(due, elapsed(), mode.period, mode.audio);
+                auto slot = sampleTime(due, wake, mode.period, catchUp);
                 REFERENCE_TIME start = offset + slot, end = start + mode.period;
                 sample->SetActualDataLength(mode.bytes());
                 sample->SetTime(&start, &end);
@@ -385,8 +388,7 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
             // Drop missed slots instead of queuing stale video. Avoid changing
             // the host application's global timer resolution.
             auto now = elapsed();
-            due += mode.period;
-            if (!mode.audio || hr != S_OK) due = std::max(due, now);
+            due = nextTime(due, now, mode.period, mode.audio && hr == S_OK);
             LARGE_INTEGER delay;
             delay.QuadPart = now - due;
             if (delay.QuadPart < 0) {

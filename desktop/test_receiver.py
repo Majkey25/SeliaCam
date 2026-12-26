@@ -59,12 +59,14 @@ class ReceiverTest(unittest.TestCase):
             sink.write_available = 2
             sink.write.side_effect = None
             yield None, b"\x01\x02\x03\x04"
+            sink.write_available = 1
+            yield None, b"\x05\x06\x07\x08"
         with patch.dict(sys.modules, sounddevice=sound), patch.object(sc, "av") as codec, \
                 patch.object(sc, "packets", traffic):
             codec.CodecContext.create.return_value = decoder
             sc.stream(None, "Desk", args)
         decoder.decode.assert_called_once()
-        sink.write.assert_called_once_with(b"\x01\x02\x03\x04")
+        self.assertEqual(sink.write.call_args_list, [call(b"\x01\x02\x03\x04"), call(b"\x07\x08")])
 
     def test_mobile_name(self):
         for name in ("Studio", "Žlutý stůl", "HUAWEI YAL-L21"):
