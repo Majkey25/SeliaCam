@@ -143,6 +143,7 @@ final class Renderer implements AutoCloseable {
     private EGLContext context = EGL14.EGL_NO_CONTEXT;
     private EGLConfig config;
     private EGLSurface encoder = EGL14.EGL_NO_SURFACE, screen = EGL14.EGL_NO_SURFACE;
+    private Size previewSize;
     private SurfaceTexture camera;
     private Surface input;
     private int texture, crop, balance, curve, color, detail;
@@ -184,6 +185,12 @@ final class Renderer implements AutoCloseable {
 
     void look(Look value) { handler.post(() -> { if (!closed) apply(value); }); }
 
+    static Size previewSize(Size video, int width, int height) {
+        float scale = Math.min(1f, Math.min((float)width / video.getWidth(), (float)height / video.getHeight()));
+        return new Size(Math.max(1, Math.round(video.getWidth() * scale)),
+                Math.max(1, Math.round(video.getHeight() * scale)));
+    }
+
     /** The UI owns this surface. Removing it leaves the encoder running. */
     void preview(Capture.Preview value) {
         handler.post(() -> {
@@ -191,7 +198,9 @@ final class Renderer implements AutoCloseable {
             dropPreview();
             if (value == null || !value.surface.isValid()) return;
             try {
-                value.texture.setDefaultBufferSize(size.getWidth(), size.getHeight());
+                // Render just the pixels the phone can show. Keep the encoder at full size.
+                previewSize = previewSize(size, value.width, value.height);
+                value.texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
                 screen = window(value.surface);
                 current(screen);
                 // The screen may stop reading at any time. Replace its frames instead of waiting.
@@ -243,7 +252,6 @@ final class Renderer implements AutoCloseable {
         int corner = GLES20.glGetAttribLocation(program, "corner");
         GLES20.glEnableVertexAttribArray(corner);
         GLES20.glVertexAttribPointer(corner, 2, GLES20.GL_FLOAT, false, 0, corners);
-        GLES20.glViewport(0, 0, size.getWidth(), size.getHeight());
 
         int[] names = new int[1];
         GLES20.glGenTextures(1, names, 0);
@@ -306,6 +314,7 @@ final class Renderer implements AutoCloseable {
             float top = matrix[13] + Math.min(0, matrix[1]) + Math.min(0, matrix[5]);
             GLES20.glUniform4f(crop, left, top, Math.abs(matrix[0]) + Math.abs(matrix[4]),
                     Math.abs(matrix[1]) + Math.abs(matrix[5]));
+            GLES20.glViewport(0, 0, size.getWidth(), size.getHeight());
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             EGLExt.eglPresentationTimeANDROID(display, encoder, timestamp);
             check(EGL14.eglSwapBuffers(display, encoder));
@@ -314,6 +323,7 @@ final class Renderer implements AutoCloseable {
             if (screen == EGL14.EGL_NO_SURFACE) return;
             try {
                 current(screen);
+                GLES20.glViewport(0, 0, previewSize.getWidth(), previewSize.getHeight());
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
                 check(EGL14.eglSwapBuffers(display, screen));
                 current(encoder);

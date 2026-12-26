@@ -24,7 +24,7 @@ struct Format {
     bool audio = false;
     int bytes() const { return audio ? blockBytes : video.bytes(); }
 };
-constexpr Format modes[] = {{{1280,720}}, {{1920,1080}}, {{640,360}}};
+constexpr Format modes[] = {{{1920,1080}}, {{1280,720}}, {{640,360}}};
 constexpr Format pcm{{}, 10'000'000 / 50, true};
 constexpr WAVEFORMATEX sound{WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0};
 constexpr REFERENCE_TIME fastest = modes[0].period;
@@ -366,7 +366,12 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
                 BYTE* data = nullptr;
                 if (FAILED(sample->GetPointer(&data)) || !data || sample->GetSize() < mode.bytes()) break;
                 if (mode.audio) audio->read(data);
-                else if (video->read(data, mode.video)) startReceiver();
+                else {
+                    // Spend only spare time in this slot. A late host never waits for a new frame.
+                    auto spare = due + mode.period - elapsed() - 150'000;
+                    DWORD grace = DWORD(std::clamp<REFERENCE_TIME>(spare / 10'000, 0, 12));
+                    if (video->read(data, mode.video, grace, timer)) startReceiver();
+                }
                 REFERENCE_TIME start = offset + due, end = start + mode.period;
                 sample->SetActualDataLength(mode.bytes());
                 sample->SetTime(&start, &end);
@@ -593,6 +598,7 @@ STDMETHODIMP Output::Connect(IPin* sink, const AM_MEDIA_TYPE* requested) {
     if (peer) return VFW_E_ALREADY_CONNECTED;
     ComPtr<IMemInputPin> receiver;
     if (FAILED(sink->QueryInterface(IID_PPV_ARGS(&receiver)))) return VFW_E_NO_TRANSPORT;
+    HRESULT failure = VFW_E_NO_ACCEPTABLE_TYPES;
     for (int i = 0; i < (fixed ? 1 : device.count); ++i) {
         Format candidate = fixed ? format : device.formats[i];
         if (!matches(requested, candidate) || (fixed && candidate.period != format.period)) continue;
@@ -604,15 +610,16 @@ STDMETHODIMP Output::Connect(IPin* sink, const AM_MEDIA_TYPE* requested) {
         if (hr != S_OK) continue;
         hr = negotiate(receiver.Get(), candidate);
         if (FAILED(hr)) {
-            sink->Disconnect();
-            return hr;
+            if (FAILED(sink->Disconnect())) return hr;
+            failure = hr;
+            continue;
         }
         format = candidate;
         peer = sink;
         input = receiver;
         return S_OK;
     }
-    return VFW_E_NO_ACCEPTABLE_TYPES;
+    return failure;
 }
 
 STDMETHODIMP Output::Disconnect() {

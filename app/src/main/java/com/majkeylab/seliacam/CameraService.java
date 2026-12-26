@@ -19,7 +19,7 @@ public final class CameraService extends Service {
     private volatile Closeable peer;
     private volatile Settings settings;
     volatile int state = R.string.starting;
-    volatile int width, height, fps;
+    volatile int width, height, fps, kbps;
     volatile boolean hasFlash, effects;
     volatile String address = "";
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -122,7 +122,7 @@ public final class CameraService extends Service {
             link = null;
             old.close();
             listen();
-        } else if (key.equals("camera") || key.equals("width") || key.equals("fps") || key.equals("mbps") || key.equals("mic")) {
+        } else if (key.equals("camera") || key.equals("width") || key.equals("fps") || key.equals("mic")) {
             Link.release(peer);
         } else {
             Capture current = capture;
@@ -146,7 +146,7 @@ public final class CameraService extends Service {
         AtomicBoolean failed = new AtomicBoolean();
         Microphone mic = null;
         DataOutputStream packets = new DataOutputStream(new BufferedOutputStream(output, 65536));
-        fps = 0;
+        fps = kbps = 0;
         width = height = 0;
         try {
             wake.setReferenceCounted(false);
@@ -154,8 +154,7 @@ public final class CameraService extends Service {
             long renew = SystemClock.elapsedRealtime() + 30_000L;
             status(R.string.connecting);
             capture = new Capture(this, settings, prefs, new Capture.Listener() {
-                int count;
-                long last = SystemClock.elapsedRealtime();
+                boolean live;
                 @Override public void ready(int w, int h, boolean flash, boolean filtered) {
                     hasFlash = flash;
                     effects = filtered;
@@ -171,14 +170,17 @@ public final class CameraService extends Service {
                         packets.write(bytes);
                         packets.flush();
                     }
-                    if (count++ == 0 && owner == link && state != R.string.live) status(R.string.live);
-                    long now = SystemClock.elapsedRealtime();
-                    if (now - last >= 1000) {
-                        fps = Math.round(count * 1000f / (now - last));
-                        count = 0;
-                        last = now;
+                    if (!live && owner == link) {
+                        live = true;
+                        status(R.string.live);
                     }
                 }
+                @Override public void measured(int frames, int rate) {
+                    if (socket != peer) return;
+                    fps = frames;
+                    kbps = rate;
+                }
+                @Override public void reconnect() { Link.release(socket); }
                 @Override public void error(String message) {
                     failed.set(true);
                     Link.release(socket);

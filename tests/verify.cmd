@@ -6,6 +6,8 @@ javac -d build\tests app\src\main\java\com\majkeylab\seliacam\CameraLabel.java t
 java -cp build\tests com.majkeylab.seliacam.CameraLabelTest || exit /b 1
 javac -d build\tests app\src\main\java\com\majkeylab\seliacam\CaptureAvc.java tests\CaptureAvcTest.java || exit /b 1
 java -cp build\tests com.majkeylab.seliacam.CaptureAvcTest || exit /b 1
+javac -d build\tests app\src\main\java\com\majkeylab\seliacam\StreamRate.java tests\StreamRateTest.java || exit /b 1
+java -cp build\tests com.majkeylab.seliacam.StreamRateTest || exit /b 1
 javac -cp "%ANDROID_HOME%\platforms\android-36\android.jar" -d build\tests app\src\main\java\com\majkeylab\seliacam\LensChoice.java tests\LensChoiceTest.java || exit /b 1
 java -cp build\tests com.majkeylab.seliacam.LensChoiceTest || exit /b 1
 "%windir%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /main:CameraNameTest /platform:x64 /r:System.Security.dll /out:build\tests\CameraNameTest.exe tests\CameraNameTest.cs windows\CameraName.cs || exit /b 1

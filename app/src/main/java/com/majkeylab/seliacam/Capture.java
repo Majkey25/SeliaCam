@@ -17,6 +17,7 @@ import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
@@ -35,6 +36,8 @@ import static android.hardware.camera2.CaptureRequest.*;
 final class Capture implements AutoCloseable {
     interface Listener {
         void frame(byte[] annexB, long ptsUs) throws IOException;
+        void measured(int fps, int kbps);
+        void reconnect();
         void error(String message);
         void ready(int width, int height, boolean flashAvailable, boolean effects);
     }
@@ -51,6 +54,9 @@ final class Capture implements AutoCloseable {
     private CameraDevice device;
     private CameraCaptureSession session;
     private MediaCodec encoder;
+    private StreamRate rate;
+    private boolean dynamicRate;
+    private int appliedBitrate;
     private Surface input;
     private Renderer renderer;
     private final SharedPreferences prefs;
@@ -59,9 +65,12 @@ final class Capture implements AutoCloseable {
     static final class Preview {
         final SurfaceTexture texture;
         final Surface surface;
+        final int width, height;
 
-        Preview(SurfaceTexture texture) {
+        Preview(SurfaceTexture texture, int width, int height) {
             this.texture = texture;
+            this.width = width;
+            this.height = height;
             surface = new Surface(texture);
         }
     }
@@ -138,6 +147,9 @@ final class Capture implements AutoCloseable {
                 encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 input = encoder.createInputSurface();
                 encoder.start();
+                appliedBitrate = settings.bitrate;
+                rate = new StreamRate(appliedBitrate);
+                dynamicRate = true;
                 size = candidate;
                 return;
             } catch (IllegalArgumentException | IllegalStateException unsupportedSize) {
@@ -175,9 +187,34 @@ final class Capture implements AutoCloseable {
     synchronized void update(Settings value) {
         if (handler == null) settings = value;
         else if (!closed) handler.post(() -> {
+            if (closed) return;
+            boolean bitrateChanged = settings.bitrate != value.bitrate;
             settings = value;
+            if (bitrateChanged && encoder != null) {
+                rate = new StreamRate(value.bitrate);
+                if (!setBitrate(value.bitrate)) {
+                    listener.reconnect();
+                    return;
+                }
+            }
             apply();
         });
+    }
+
+    private boolean setBitrate(int value) {
+        if (!dynamicRate) return false;
+        Bundle params = new Bundle();
+        params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, value);
+        try {
+            encoder.setParameters(params);
+            appliedBitrate = value;
+            return true;
+        } catch (RuntimeException unsupported) {
+            // An encoder rejecting its first change may only support a fixed rate.
+            // If already reduced, keep retrying recovery once per measurement window.
+            dynamicRate = appliedBitrate != settings.bitrate;
+            return false;
+        }
     }
 
     synchronized void updateLook() {
@@ -383,7 +420,14 @@ final class Capture implements AutoCloseable {
                             Build.VERSION.SDK_INT >= 26 && (b.flags & MediaCodec.BUFFER_FLAG_PARTIAL_FRAME) != 0);
                 }
                 codec.releaseOutputBuffer(index, false);
-                if (frame != null && !closed) listener.frame(frame, b.presentationTimeUs);
+                if (frame != null && !closed) {
+                    long before = SystemClock.elapsedRealtime();
+                    listener.frame(frame, b.presentationTimeUs);
+                    if (!closed && rate.sent(frame.length, before, SystemClock.elapsedRealtime())) {
+                        listener.measured(rate.fps(), rate.kbps());
+                        if (rate.target() != appliedBitrate) setBitrate(rate.target());
+                    }
+                }
                 if ((b.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                     throw new IOException("Encoder stopped");
                 }

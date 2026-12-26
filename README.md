@@ -101,7 +101,9 @@ Network pairing needs a private IPv4 address and TCP port 47562 reachable from t
 
 - Tap the lens button for a specific camera or one of two presets. **Best quality** prioritizes video resolution and then uses supported frame rates, autofocus and sensor characteristics. **Highest FPS** prioritizes frame rate and prefers 720p on a tie to reduce encoder load. Both use the camera's advertised capabilities within the 1080p30 pipeline. They do not measure sharpness or benchmark every camera.
 - The camera API can expose fewer lenses than the manufacturer's camera app. Some IDs are virtual combinations of sensors. Zoom, exposure compensation, focus lock, white balance lock and stabilization depend on hardware support.
-- Choose 360p, 720p or 1080p, up to 30 fps and 1 to 16 Mb/s. Start with 720p at 6 Mb/s on older phones. The nearest supported encoder size may be used. The receiving app negotiates its own output resolution. Rotation and mirror apply to the transmitted image.
+- For a detailed picture over USB, try **1080p**, **30 fps** and **16 Mb/s**. Choose 720p at 6 Mb/s on older phones. The nearest supported encoder size may be used. Rotation and mirror apply to the transmitted image.
+- While waiting, the phone shows the requested settings. After the first second of video it shows the encoded resolution, frame rate and measured video bitrate. These numbers describe the outgoing stream. A meeting app can request a smaller image or compress it again.
+- On a congested link SeliaCam can temporarily lower the encoder bitrate and gradually recover up to the configured target. This leaves your saved settings intact. Changing the bitrate during a call works in place on compatible encoders. Other encoders may need to reconnect.
 - Turn on **Mic** only if you want to send audio. Select **SeliaCam Audio** in a DirectShow client while the video camera is running. It supplies mono PCM at 48 kHz. Audio-only capture stays silent. Windows apps that require a system microphone or WASAPI need a separate microphone.
 - The foreground notification lets you stop the webcam while using other apps. Disabling the preview saves display work. Android or a vendor power manager can still stop background applications. Other apps may require exclusive use of the camera.
 - Choose a theme in **Video settings → Appearance**. The app includes English and Czech.
@@ -111,6 +113,8 @@ Network pairing needs a private IPv4 address and TCP port 47562 reachable from t
 The Android app processes Camera2 frames with OpenGL ES on the phone and draws them to a MediaCodec input surface and the optional preview. It sends H.264 access units directly to the receiver. USB debugging uses an ADB connection to a local abstract socket restricted to the shell user. This mode opens no LAN listener. Network modes use TLS 1.2 with certificate pinning and a random client credential. The manual pairing PIN expires after two minutes or five attempts. Windows stores the credential with DPAPI for the current user.
 
 Windows Media Foundation decodes the video to a shared NV12 buffer. An in-process DirectShow filter publishes YUY2 to each viewer. A separate bounded ring buffer carries optional PCM audio. Local applications in the same Windows account are within the trust boundary. SeliaCam has no cloud service, analytics or recording feature. A client preview counts as camera use.
+
+Windows offers 1080p first when the client has no size preference. Clients can still pick 720p or 360p. For best detail match the phone and client resolutions. The filter averages brightness and color over each output pixel when reducing between the three standard sizes. If the previous frame would repeat, it can wait up to 12 ms for the decoder within the current frame interval. It keeps only the latest image.
 
 This is a user-mode DirectShow source. It works with compatible x64 clients. Applications that only accept hardware UVC devices, 32-bit filters or Media Foundation camera sources may not list it. It does not replace the phone's USB firmware.
 
@@ -131,7 +135,7 @@ adb -s SERIAL shell am instrument -w com.majkeylab.seliacam.debug.test/com.majke
 
 On Windows, install the Visual Studio C++ desktop build tools, Windows SDK and .NET Framework 4.8. Run `windows\build.cmd` from the repository root. The output is in `build\windows`. The client uses Windows components at runtime. FFmpeg and Python 3 are needed only for the synthetic decoder tests.
 
-Run `tests\verify.cmd` to rebuild Windows components and check USB name requests, expired video demand, H.264 packet handling, both DirectShow filters, audio buffering, frame conversion, stale frame handling and decoded pixels at three resolutions. The tests use synthetic data. They do not register devices or open the phone camera.
+Run `tests\verify.cmd` to rebuild Windows components and check USB name requests, expired video demand, H.264 packet handling, bitrate recovery, both DirectShow filters, audio buffering, scaling, frame notifications, stale frame handling and decoded pixels at three resolutions. The tests use synthetic data. They do not register devices or open the phone camera.
 
 The [portable receiver tests](https://github.com/Majkey25/SeliaCam/actions/workflows/receiver.yml) run on Ubuntu and macOS with a synthetic H.264 source and simulated virtual camera. They check decoding, orientation, stalled reads, packet limits, pairing, name parsing and cleanup. Native OBS and v4l2loopback output still need hardware testing.
 

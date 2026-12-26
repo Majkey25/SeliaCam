@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.SurfaceTexture;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Bundle;
@@ -14,6 +15,8 @@ import android.util.Size;
 import android.view.Surface;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Exercise the real GPU program on synthetic patches without opening a camera. */
 public final class PictureTest extends Instrumentation {
@@ -38,6 +41,7 @@ public final class PictureTest extends Instrumentation {
             near(original[1], 190, 130, 95);
             near(original[2], 128, 128, 128);
             near(original[3], 40, 100, 160);
+            testPreview(renderer, sink);
 
             new Look(prefs).adjust(prefs, Look.Tone.YELLOW, -100);
             renderer.look(new Look(prefs));
@@ -73,6 +77,30 @@ public final class PictureTest extends Instrumentation {
             finish(Activity.RESULT_CANCELED, result);
         } finally {
             prefs.edit().clear().apply();
+        }
+    }
+
+    private void testPreview(Renderer renderer, ImageReader sink) throws Exception {
+        Size hd = new Size(1920, 1080);
+        check(Renderer.previewSize(hd, 960, 600).equals(new Size(960, 540)), "Preview aspect ratio");
+        check(Renderer.previewSize(hd, 2560, 1440).equals(hd), "Preview upscale");
+        if (android.os.Build.VERSION.SDK_INT < 26) return;
+        SurfaceTexture texture = new SurfaceTexture(false);
+        Capture.Preview small = new Capture.Preview(texture, 48, 48);
+        CountDownLatch arrived = new CountDownLatch(1);
+        texture.setOnFrameAvailableListener(t -> arrived.countDown());
+        try {
+            renderer.preview(small);
+            render(renderer, sink);
+            check(arrived.await(2, TimeUnit.SECONDS), "Missing preview");
+            // A second encoder draw must restore the full viewport.
+            int[][] full = render(renderer, sink);
+            near(full[0], 200, 190, 100);
+            near(full[3], 40, 100, 160);
+        } finally {
+            renderer.preview(null);
+            small.surface.release();
+            texture.release();
         }
     }
 

@@ -252,7 +252,7 @@ public final class MainActivity extends Activity {
         preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             Capture.Preview target;
             public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
-                target = new Capture.Preview(texture);
+                target = new Capture.Preview(texture, w, h);
                 surface = target;
                 if (prefs.getBoolean("preview", true)) CameraService.setPreview(target);
             }
@@ -592,8 +592,11 @@ public final class MainActivity extends Activity {
         preview.setAlpha(visible ? 1 : 0);
         idleArt.setVisibility(visible ? View.INVISIBLE : View.VISIBLE);
         info.setTextColor(Color.WHITE);
+        boolean measured = live && service.kbps > 0;
+        String bitrate = measured ? String.format(Locale.getDefault(), "%.1f", service.kbps / 1000.0)
+                : Integer.toString(s.bitrate / 1000000);
         replace(info, (live ? service.height : s.height) + "p   ·   " +
-                (live && service.fps > 0 ? service.fps : s.fps) + " fps   ·   " + s.bitrate/1000000 + " Mb/s");
+                (measured ? service.fps : s.fps) + " fps   ·   " + bitrate + " Mb/s");
         if (action.isSelected() != running || action.length() == 0) {
             action.setSelected(running);
             action.setText(running ? R.string.stop : R.string.start);

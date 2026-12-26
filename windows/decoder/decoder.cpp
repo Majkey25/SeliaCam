@@ -39,6 +39,7 @@ class Decoder {
     bool mf = false;
     HANDLE mapping = nullptr;
     HANDLE mutex = nullptr;
+    HANDLE published = nullptr;
     SharedFrames* shared = nullptr;
     ComPtr<IMFTransform> transform;
     ComPtr<IMFSample> output;
@@ -119,6 +120,7 @@ class Decoder {
             memcpy(shared->pixels, src, size);
             memcpy(shared->pixels + size, uv, size / 2);
             shared->frame = GetTickCount64();
+            if (published) SetEvent(published);
             ReleaseMutex(mutex);
             ++count;
         }
@@ -157,6 +159,7 @@ public:
         if (!oriented) return E_OUTOFMEMORY;
         mutex = CreateMutexW(nullptr, FALSE, kMutex);
         if (!mutex) return HRESULT_FROM_WIN32(GetLastError());
+        published = CreateEventW(nullptr, TRUE, FALSE, kPublished);
         mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
                                      0, sizeof(SharedFrames), kMap);
         if (!mapping) return HRESULT_FROM_WIN32(GetLastError());
@@ -209,6 +212,7 @@ public:
             UnmapViewOfFile(shared);
         }
         if (mapping) CloseHandle(mapping);
+        if (published) CloseHandle(published);
         if (mutex) CloseHandle(mutex);
         output.Reset();
         transform.Reset();

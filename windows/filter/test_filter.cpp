@@ -11,13 +11,39 @@
 #include <wrl/client.h>
 #include <cassert>
 #include <cstdio>
+#include <thread>
 #include <vector>
 #include "frames.h"
 
 using Microsoft::WRL::ComPtr;
 using namespace selia;
 
+// Expand to a common grid, then average the covered samples on each plane.
+// The reference is intentionally independent of the production filter weights.
+static void checkReduction(int width, int height, Mode out) {
+    std::vector<BYTE> input(width * height * 3 / 2), actual(out.bytes());
+    for (size_t i = 0; i < input.size(); ++i) input[i] = BYTE(i * 83 + i / width * 19);
+    render(input.data(), width, height, actual.data(), out);
+    for (int y = 0; y < out.height; ++y) {
+        for (int x = 0; x < out.width; ++x) {
+            int luma = 0, chroma = 0;
+            for (int j = 0; j < height; j++) for (int i = 0; i < width; i++) {
+                int row = (y * height + j) / out.height;
+                luma += input[row * width + (x * width + i) / out.width];
+                int col = (x / 2 * width + i) / out.width;
+                chroma += input[(height + row / 2) * width + 2 * col + (x & 1)];
+            }
+            int n = width * height, offset = 2 * (y * out.width + x);
+            assert(actual[offset] == (luma + n / 2) / n);
+            assert(actual[offset+1] == (chroma + n / 2) / n);
+        }
+    }
+}
+
 static void frames() {
+    checkReduction(24, 12, {16, 8});
+    checkReduction(24, 12, {12, 6});
+    checkReduction(24, 12, {8, 4});
     assert(!validSize(0, 0) && !validSize(3, 480) && !validSize(MAXDWORD, 2));
     assert(!validSize(1920, 1920) && validSize(1080, 1920) && validSize(1920, 1080));
     assert(!freshAt(100, 0) && !freshAt(100, 101));
@@ -50,6 +76,38 @@ static void frames() {
     }
 }
 
+static void contention() {
+    wchar_t guard[64], map[64], event[64];
+    swprintf_s(guard, L"Local\\SeliaTest.%lu.lock", GetCurrentProcessId());
+    swprintf_s(map, L"Local\\SeliaTest.%lu.frames", GetCurrentProcessId());
+    swprintf_s(event, L"Local\\SeliaTest.%lu.event", GetCurrentProcessId());
+    Channel<SharedFrames> source(guard, map);
+    FrameReader reader(guard, map, event);
+    HANDLE signal = CreateEventW(nullptr, TRUE, TRUE, event);
+    assert(signal);
+    BYTE out[64]{};
+    auto read = [&](DWORD wait) {
+        reader.read(out, {16, 2}, wait, nullptr);
+        return out[0];
+    };
+    assert(source.locked([&](SharedFrames& image, ULONGLONG) {
+        // The owning thread can take the mutex recursively. A late viewer on
+        // another thread has no time to wait and must use its last snapshot.
+        image.width = 16;
+        image.height = 2;
+        image.pixels[0] = 77;
+        image.frame = GetTickCount64();
+        assert(read(0) == 77 && read(2) == 77);
+        assert(WaitForSingleObject(signal, 0) == WAIT_TIMEOUT);
+        std::thread([&] { assert(read(0) == 77); }).join();
+        image.stopped = GetTickCount64();
+        assert(read(0) == 16);
+        std::thread([&] { assert(read(0) == 16); }).join();
+        return true;
+    }));
+    CloseHandle(signal);
+}
+
 static void audio() {
     SharedAudio ring{};
     BYTE block[blockBytes];
@@ -80,6 +138,53 @@ static void audio() {
     ring.updated = 0;
     assert(!cursor.copy(ring, 1000, block));
 }
+
+// A client that accepts all YUY2 media types but cannot allocate Full HD.
+class SmallSink final : public IPin, public IMemInputPin {
+public:
+    int width = 0, attempts = 0;
+    STDMETHODIMP QueryInterface(REFIID id, void** out) override {
+        *out = nullptr;
+        if (id == IID_IMemInputPin) *out = static_cast<IMemInputPin*>(this);
+        else if (id == IID_IUnknown || id == IID_IPin) *out = static_cast<IPin*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    // The test owns this stack object through Disconnect.
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP ReceiveConnection(IPin*, const AM_MEDIA_TYPE* mt) override {
+        assert(!width);
+        ++attempts;
+        width = reinterpret_cast<VIDEOINFOHEADER*>(mt->pbFormat)->bmiHeader.biWidth;
+        return S_OK;
+    }
+    STDMETHODIMP Disconnect() override { width = 0; return S_OK; }
+    STDMETHODIMP NotifyAllocator(IMemAllocator* pool, BOOL) override {
+        ALLOCATOR_PROPERTIES size{};
+        assert(pool->GetProperties(&size) == S_OK);
+        return size.cbBuffer <= 2 * 1024 * 1024 ? S_OK : E_OUTOFMEMORY;
+    }
+    STDMETHODIMP GetAllocator(IMemAllocator**) override { return E_NOTIMPL; }
+    STDMETHODIMP GetAllocatorRequirements(ALLOCATOR_PROPERTIES*) override { return E_NOTIMPL; }
+    STDMETHODIMP Receive(IMediaSample*) override { return E_NOTIMPL; }
+    STDMETHODIMP ReceiveMultiple(IMediaSample**, long, long*) override { return E_NOTIMPL; }
+    STDMETHODIMP ReceiveCanBlock() override { return S_FALSE; }
+    STDMETHODIMP Connect(IPin*, const AM_MEDIA_TYPE*) override { return E_NOTIMPL; }
+    STDMETHODIMP ConnectedTo(IPin**) override { return E_NOTIMPL; }
+    STDMETHODIMP ConnectionMediaType(AM_MEDIA_TYPE*) override { return E_NOTIMPL; }
+    STDMETHODIMP QueryPinInfo(PIN_INFO*) override { return E_NOTIMPL; }
+    STDMETHODIMP QueryDirection(PIN_DIRECTION*) override { return E_NOTIMPL; }
+    STDMETHODIMP QueryId(LPWSTR*) override { return E_NOTIMPL; }
+    STDMETHODIMP QueryAccept(const AM_MEDIA_TYPE*) override { return S_OK; }
+    STDMETHODIMP EnumMediaTypes(IEnumMediaTypes**) override { return E_NOTIMPL; }
+    STDMETHODIMP QueryInternalConnections(IPin**, ULONG*) override { return E_NOTIMPL; }
+    STDMETHODIMP EndOfStream() override { return E_NOTIMPL; }
+    STDMETHODIMP BeginFlush() override { return E_NOTIMPL; }
+    STDMETHODIMP EndFlush() override { return E_NOTIMPL; }
+    STDMETHODIMP NewSegment(REFERENCE_TIME, REFERENCE_TIME, double) override { return E_NOTIMPL; }
+};
 
 // Exercise the real DirectShow allocator and pin negotiation against a local
 // null renderer. The graph stays stopped throughout the test.
@@ -147,6 +252,18 @@ static void enumerate(HMODULE dll, bool microphone) {
         return;
     }
     assert(count == 3 && bytes == sizeof(VIDEO_STREAM_CONFIG_CAPS));
+    AM_MEDIA_TYPE* preferred = nullptr;
+    assert(config->GetFormat(&preferred) == S_OK);
+    auto defaults = reinterpret_cast<VIDEOINFOHEADER*>(preferred->pbFormat);
+    assert(defaults->bmiHeader.biWidth == 1920 && defaults->bmiHeader.biHeight == 1080);
+    SmallSink limited;
+    assert(pin->Connect(&limited, preferred) == E_OUTOFMEMORY);
+    assert(!limited.width && limited.attempts == 1);
+    assert(pin->Connect(&limited, nullptr) == S_OK);
+    assert(limited.width == 1280 && limited.attempts == 3);
+    assert(pin->Disconnect() == S_OK && limited.Disconnect() == S_OK);
+    CoTaskMemFree(preferred->pbFormat);
+    CoTaskMemFree(preferred);
     for (int i = 0; i < count; ++i) {
         VIDEO_STREAM_CONFIG_CAPS caps{};
         AM_MEDIA_TYPE* mt = nullptr;
@@ -176,6 +293,7 @@ static void enumerate(HMODULE dll, bool microphone) {
 
 int main() {
     frames();
+    contention();
     audio();
     assert(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
     HMODULE dll = LoadLibraryExW(L"SeliaCam.dll", nullptr,

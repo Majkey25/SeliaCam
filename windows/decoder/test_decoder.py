@@ -24,6 +24,13 @@ def exercise(dll, name):
     decoder.decoderClose.restype = None
     context = decoder.decoderOpen()
     assert context, "decoderOpen failed"
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenEventW.argtypes = [ctypes.c_ulong, num, ctypes.c_wchar_p]
+    kernel.OpenEventW.restype = ptr
+    kernel.WaitForSingleObject.argtypes = [ptr, ctypes.c_ulong]
+    kernel.ResetEvent.argtypes = kernel.CloseHandle.argtypes = [ptr]
+    published = kernel.OpenEventW(0x00100002, False, name[:-3] + ".Published.v1")
+    assert published
     memory = mmap.mmap(-1, 32 + 1920 * 1080 * 3 // 2, tagname=name)
     struct.pack_into("<Q", memory, 0, 123)
     try:
@@ -40,7 +47,9 @@ def exercise(dll, name):
             for index, unit in enumerate(units):
                 rot = (index % 4) * 90
                 mirror = (index // 4) % 2
+                assert kernel.ResetEvent(published)
                 n = decoder.decoderFeed(context, unit, len(unit), pts, rot, mirror)
+                assert kernel.WaitForSingleObject(published, 0) == 0
                 pts += 33333
                 assert n == 1, (width, index, hex(n & 0xFFFFFFFF))
                 demand, frame, w, h = struct.unpack_from("<QQII", memory)
@@ -64,6 +73,7 @@ def exercise(dll, name):
         assert decoder.decoderFeed(context, oversized, len(oversized), pts, 0, 0) < 0
         assert memory[:] == before
     finally:
+        kernel.CloseHandle(published)
         decoder.decoderClose(context)
     assert struct.unpack_from("<Q", memory)[0] == 123 and not any(memory[8:])
     memory.close()
