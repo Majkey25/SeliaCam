@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
     private enum Screen { HOME, SETTINGS, PICTURE }
     private Screen screen = Screen.HOME;
     private int toneGroup;
+    private boolean lightAdjustments;
     private final Runnable ticker = new Runnable() {
         public void run() { refresh(); main.postDelayed(this, 500); }
     };
@@ -59,6 +60,7 @@ public final class MainActivity extends Activity {
         if (saved != null) {
             screen = Screen.valueOf(saved.getString("screen", Screen.HOME.name()));
             toneGroup = saved.getInt("toneGroup");
+            lightAdjustments = saved.getBoolean("lightAdjustments");
         }
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
@@ -88,6 +90,7 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("screen", screen.name());
         state.putInt("toneGroup", toneGroup);
+        state.putBoolean("lightAdjustments", lightAdjustments);
         super.onSaveInstanceState(state);
     }
     @Override protected void onStart() { super.onStart(); NameSocket.acquire(prefs); }
@@ -206,7 +209,7 @@ public final class MainActivity extends Activity {
         header.addView(next, dp(48), dp(48));
         if (screen == Screen.SETTINGS) settings();
         else {
-            controls(width - 32);
+            controls(width - 32, header);
             LinearLayout.LayoutParams dock = new LinearLayout.LayoutParams(dp(width - 32), dp(56));
             dock.setMargins(0, dp(8), 0, dp(14));
             root.addView(action, dock);
@@ -236,7 +239,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void controls(int width) {
+    private void controls(int width, LinearLayout header) {
         if (screen == Screen.HOME) connectionModes();
         FrameLayout panel = new FrameLayout(this);
         panel.setBackground(box(0xff14201f, 20));
@@ -278,7 +281,7 @@ public final class MainActivity extends Activity {
         stats.setMargins(0,0,dp(12),dp(12));
         panel.addView(info, stats);
 
-        if (screen == Screen.PICTURE) new PictureControls();
+        if (screen == Screen.PICTURE) new PictureControls(header);
         else cameraControls();
 
         action = button("", R.drawable.ic_play, this::toggle);
@@ -314,12 +317,23 @@ public final class MainActivity extends Activity {
         }
         updateButtons();
         Look look = new Look(prefs);
-        TextView picture = button(getString(R.string.picture) + "    " + getString(look.preset.label),
-                R.drawable.ic_tune, () -> open(Screen.PICTURE));
-        picture.setGravity(Gravity.CENTER_VERTICAL);
-        picture.setPadding(dp(16), 0, dp(16), 0);
-        picture.setCompoundDrawablePadding(dp(10));
-        add(picture, 48, 10);
+        LinearLayout picture = row(52, 10);
+        picture.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
+                lightTheme ? 0x19000000 : 0x33ffffff), box(panelColor, 14), null));
+        picture.setPadding(dp(14), 0, dp(12), 0);
+        picture.setOnClickListener(v -> open(Screen.PICTURE));
+        TextView title = text(getString(R.string.picture), 15, foreground);
+        Drawable icon = getDrawable(R.drawable.ic_tune).mutate();
+        icon.setTint(accent);
+        title.setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null);
+        title.setCompoundDrawablePadding(dp(10));
+        cell(picture, title);
+        TextView current = text(lookTitle(look), 14, accent);
+        Drawable arrow = getDrawable(R.drawable.ic_chevron).mutate();
+        arrow.setTint(muted);
+        current.setCompoundDrawablesWithIntrinsicBounds(null, null, arrow, null);
+        current.setCompoundDrawablePadding(dp(6));
+        picture.addView(current, WRAP_CONTENT, MATCH_PARENT);
         CameraCharacteristics c = cameras.get(new Settings(prefs).camera);
         Float maxZoom = c == null ? null : c.get(SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
         Range<Integer> ev = c == null ? null : c.get(CONTROL_AE_COMPENSATION_RANGE);
@@ -328,22 +342,49 @@ public final class MainActivity extends Activity {
 
     }
 
+    private String lookTitle(Look look) {
+        String title = getString(look.preset.label);
+        return look.strength == 100 ? title : getString(R.string.look_strength, title, look.strength);
+    }
+
     private final class PictureControls {
-        private final java.text.NumberFormat numbers = java.text.NumberFormat.getIntegerInstance();
-        private final Look.Tone[][] groups = {
-                {Look.Tone.YELLOW, Look.Tone.TEMPERATURE, Look.Tone.TINT, Look.Tone.SATURATION},
-                {Look.Tone.BRIGHTNESS, Look.Tone.CONTRAST, Look.Tone.HIGHLIGHTS, Look.Tone.SHADOWS},
-                {Look.Tone.SHARPNESS, Look.Tone.VIGNETTE}
-        };
+        private final int[] names = {R.string.presets, R.string.effects, R.string.adjust};
+        private final int[] icons = {R.drawable.ic_presets, R.drawable.ic_layers, R.drawable.ic_tune};
+        private final TextView[] tabs = new TextView[names.length];
+        private final List<List<View>> sections = Arrays.asList(new ArrayList<>(), new ArrayList<>(),
+                new ArrayList<>(), new ArrayList<>());
         private final Map<Look.Preset, TextView> choices = new EnumMap<>(Look.Preset.class);
-        private final Map<Look.Tone, SeekBar> sliders = new EnumMap<>(Look.Tone.class);
-        private final TextView[] tabs = new TextView[groups.length];
+        private final Map<Look.Tone, Control> controls = new EnumMap<>(Look.Tone.class);
+        private final Control strength;
+        private final TextView clear;
+        private final TextView summary = text("", 14, accent);
+        private final TextView colors = text(getString(R.string.colors), 14, foreground);
+        private final TextView lightDetails = text(getString(R.string.tones), 14, foreground);
+        private final LinearLayout adjustments;
         private Look look = new Look(prefs);
 
-        PictureControls() {
-            LinearLayout row = null;
+        PictureControls(LinearLayout header) {
+            summary.setPadding(dp(8), 0, dp(14), 0);
+            summary.setOnClickListener(v -> selectGroup(0));
+            header.addView(summary, 1, new LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT));
+            LinearLayout switcher = row(60, 12);
+            switcher.setBackground(box(panelColor, 16));
+            switcher.setPadding(dp(3), dp(3), dp(3), dp(3));
+            for (int i = 0; i < tabs.length; i++) {
+                int group = i;
+                TextView tab = text(getString(names[i]), 13, muted);
+                tab.setGravity(Gravity.CENTER);
+                tab.setOnClickListener(v -> selectGroup(group));
+                cell(switcher, tab);
+                tabs[i] = tab;
+            }
+
+            LinearLayout line = null;
             for (Look.Preset preset : Look.Preset.values()) {
-                if (preset.ordinal() % 3 == 0) row = row(46, row == null ? 12 : 6);
+                if (preset.ordinal() % 3 == 0) {
+                    line = row(56, line == null ? 10 : 6);
+                    sections.get(0).add(line);
+                }
                 TextView choice = text(getString(preset.label), 13, foreground);
                 choice.setGravity(Gravity.CENTER);
                 choice.setOnClickListener(v -> {
@@ -352,84 +393,111 @@ public final class MainActivity extends Activity {
                     sync();
                 });
                 choices.put(preset, choice);
-                cell(row, choice);
+                cell(line, choice);
             }
-            LinearLayout switcher = row(48, 14);
-            switcher.setBackground(box(panelColor, 16));
-            switcher.setPadding(dp(3), dp(3), dp(3), dp(3));
-            int[] names = {R.string.colors, R.string.tones, R.string.detail};
-            for (int i = 0; i < tabs.length; i++) {
-                int group = i;
-                TextView tab = text(getString(names[i]), 14, muted);
+            strength = new Control(R.string.strength, R.drawable.ic_layers, 0, 100, look.strength, value -> {
+                look.strength(prefs, value);
+                sync();
+            });
+            sections.get(0).add(strength.line);
+            for (Look.Tone tone : new Look.Tone[]{Look.Tone.RETRO, Look.Tone.GRAIN, Look.Tone.VHS,
+                    Look.Tone.LEAK, Look.Tone.GLOW, Look.Tone.VIGNETTE}) addSlider(tone, 1);
+            clear = text(getString(R.string.clear_effects), 14, accent);
+            clear.setGravity(Gravity.CENTER);
+            clear.setOnClickListener(v -> {
+                look.clearEffects(prefs);
+                sync();
+            });
+            add(clear, 48, 0);
+            sections.get(1).add(clear);
+            adjustments = row(48, 8);
+            for (TextView tab : new TextView[]{colors, lightDetails}) {
                 tab.setGravity(Gravity.CENTER);
-                tab.setOnClickListener(v -> selectGroup(group));
-                cell(switcher, tab);
-                tabs[i] = tab;
-                for (Look.Tone tone : groups[i]) addSlider(tone);
+                tab.setOnClickListener(v -> {
+                    lightAdjustments = v == lightDetails;
+                    selectGroup(2);
+                });
+                cell(adjustments, tab);
             }
+            for (Look.Tone tone : new Look.Tone[]{Look.Tone.SATURATION, Look.Tone.YELLOW,
+                    Look.Tone.TEMPERATURE, Look.Tone.TINT}) addSlider(tone, 2);
+            for (Look.Tone tone : new Look.Tone[]{Look.Tone.BRIGHTNESS, Look.Tone.CONTRAST,
+                    Look.Tone.HIGHLIGHTS, Look.Tone.SHADOWS, Look.Tone.SHARPNESS}) addSlider(tone, 3);
             selectGroup(toneGroup);
             highlightPreset();
+            updateEffects();
         }
 
         private void selectGroup(int group) {
             toneGroup = group;
-            for (int i = 0; i < tabs.length; i++) {
-                mark(tabs[i], i == group);
-                for (Look.Tone tone : groups[i]) {
-                    View line = (View) sliders.get(tone).getParent();
-                    line.setVisibility(i == group ? View.VISIBLE : View.GONE);
-                }
+            for (int i = 0; i < tabs.length; i++) mark(tabs[i], icons[i], i == group);
+            adjustments.setVisibility(group == 2 ? View.VISIBLE : View.GONE);
+            colors.setSelected(!lightAdjustments);
+            lightDetails.setSelected(lightAdjustments);
+            for (TextView tab : new TextView[]{colors, lightDetails}) {
+                tab.setTextColor(tab.isSelected() ? accent : muted);
+                tab.setBackground(box(tab.isSelected() ? selected : panelColor, 14));
             }
+            int visible = group == 2 && lightAdjustments ? 3 : group;
+            for (int i = 0; i < sections.size(); i++)
+                for (View line : sections.get(i)) line.setVisibility(i == visible ? View.VISIBLE : View.GONE);
         }
 
-        private void mark(TextView view, boolean active) {
+        private void mark(TextView view, int icon, boolean active) {
             view.setSelected(active);
-            view.setTextColor(active ? accent : foreground);
+            style(view, icon, active ? accent : foreground, active ? selected : panelColor, true);
             view.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            view.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
-                    lightTheme ? 0x19000000 : 0x33ffffff), box(active ? selected : panelColor, 13), null));
+            view.setPadding(0, dp(5), 0, dp(3));
+            view.setCompoundDrawablePadding(dp(3));
         }
 
         private void highlightPreset() {
-            for (Look.Preset p : choices.keySet()) mark(choices.get(p), look.preset == p);
+            for (Look.Preset p : choices.keySet()) mark(choices.get(p), p.icon, look.preset == p);
             TextView custom = choices.get(Look.Preset.CUSTOM);
             custom.setEnabled(Look.hasCustom(prefs));
             custom.setAlpha(custom.isEnabled() ? 1f : .45f);
+            boolean enabled = look.preset != Look.Preset.NATURAL;
+            strength.seek.setEnabled(enabled);
+            strength.number.setEnabled(enabled);
+            strength.line.setAlpha(enabled ? 1f : .45f);
+        }
+
+        private void updateEffects() {
+            replace(summary, lookTitle(look));
+            int count = look.effectCount();
+            tabs[1].setText(count == 0 ? getString(R.string.effects) : getString(R.string.effect_count, count));
+            clear.setEnabled(count > 0);
+            clear.setAlpha(count > 0 ? 1f : .45f);
+            for (Look.Tone tone : controls.keySet()) {
+                if (!tone.isEffect()) continue;
+                TextView label = controls.get(tone).label;
+                boolean active = look.get(tone) > 0;
+                if (active == label.isSelected()) continue;
+                label.setSelected(active);
+                label.setTextColor(active ? accent : foreground);
+                label.getCompoundDrawables()[0].setTint(active ? accent : muted);
+                label.setBackground(active ? new InsetDrawable(box(selected, 12), 0, dp(4), 0, dp(4)) : null);
+                label.setPadding(dp(6), 0, dp(2), 0);
+            }
         }
 
         private void sync() {
             Look.Preset previous = look.preset;
             look = new Look(prefs);
             if (previous != look.preset) highlightPreset();
-            for (Look.Tone t : sliders.keySet()) sliders.get(t).setProgress((look.get(t) - t.min) / Look.STEP);
+            strength.set(look.strength);
+            for (Look.Tone t : controls.keySet()) controls.get(t).set(look.get(t));
+            updateEffects();
             changed(Look.KEY);
         }
 
-        private void addSlider(Look.Tone tone) {
-            LinearLayout line = row(48, 1);
-            String name = getString(tone.label);
-            line.addView(text(name, 13, foreground), dp(84), MATCH_PARENT);
-            TextView number = text(numbers.format(look.get(tone)), 14, accent);
-            number.setGravity(Gravity.CENTER);
-            number.setContentDescription(getString(R.string.reset_value, name, number.getText()));
-            number.setOnClickListener(v -> adjust(tone, 0));
-            SeekBar seek = new SeekBar(MainActivity.this);
-            seek.setContentDescription(name);
-            seek.setMax((100 - tone.min) / Look.STEP);
-            seek.setProgress((look.get(tone) - tone.min) / Look.STEP);
-            seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                public void onProgressChanged(SeekBar bar, int progress, boolean user) {
-                    int value = tone.min + progress * Look.STEP;
-                    number.setText(numbers.format(value));
-                    number.setContentDescription(getString(R.string.reset_value, name, number.getText()));
-                    if (user) adjust(tone, value);
-                }
-                public void onStartTrackingTouch(SeekBar bar) {}
-                public void onStopTrackingTouch(SeekBar bar) {}
-            });
-            sliders.put(tone, seek);
-            cell(line, seek);
-            line.addView(number, dp(48), MATCH_PARENT);
+        private void addSlider(Look.Tone tone, int group) {
+            Control control = new Control(tone.label, tone.icon, tone.min, 0, look.get(tone),
+                    value -> adjust(tone, value));
+            if (tone.isEffect()) control.label.setOnClickListener(v ->
+                    adjust(tone, look.get(tone) > 0 ? 0 : tone.quickLevel));
+            controls.put(tone, control);
+            sections.get(group).add(control.line);
         }
 
         private void adjust(Look.Tone tone, int value) {
@@ -437,7 +505,52 @@ public final class MainActivity extends Activity {
             look.adjust(prefs, tone, value);
             sync();
         }
+
+        private final class Control {
+            final LinearLayout line = row(48, 1);
+            final TextView label, number;
+            final SeekBar seek = new SeekBar(MainActivity.this);
+            final int min;
+
+            Control(int title, int icon, int min, int reset, int initial, OnValue change) {
+                this.min = min;
+                String name = getString(title);
+                label = text(name, 13, foreground);
+                Drawable symbol = getDrawable(icon).mutate();
+                symbol.setTint(muted);
+                symbol.setBounds(0, 0, dp(19), dp(19));
+                label.setCompoundDrawables(symbol, null, null, null);
+                label.setCompoundDrawablePadding(dp(7));
+                label.setPadding(dp(6), 0, dp(2), 0);
+                line.addView(label, dp(114), MATCH_PARENT);
+                seek.setContentDescription(name);
+                seek.setMax((100 - min) / Look.STEP);
+                cell(line, seek);
+                number = text("", 14, accent);
+                number.setGravity(Gravity.CENTER);
+                number.setOnClickListener(v -> change.set(reset));
+                line.addView(number, dp(48), MATCH_PARENT);
+                seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    public void onProgressChanged(SeekBar bar, int progress, boolean user) {
+                        if (user) change.set(min + progress * Look.STEP);
+                    }
+                    public void onStartTrackingTouch(SeekBar bar) {}
+                    public void onStopTrackingTouch(SeekBar bar) {}
+                });
+                set(initial);
+            }
+
+            void set(int value) {
+                seek.setProgress((value - min) / Look.STEP);
+                String display = min == 0 ? getString(R.string.percent, value) : Integer.toString(value);
+                if (display.contentEquals(number.getText())) return;
+                number.setText(display);
+                number.setContentDescription(getString(R.string.reset_value, label.getText(), display));
+            }
+        }
     }
+
+    private interface OnValue { void set(int value); }
 
     private void updateButtons() {
         if (screen != Screen.HOME) return;
@@ -499,7 +612,8 @@ public final class MainActivity extends Activity {
         }
         helper.setTextColor(muted);
         if (screen == Screen.PICTURE) {
-            replace(helper, getString(R.string.picture_help));
+            replace(helper, getString(toneGroup == 0 ? R.string.preset_help
+                    : toneGroup == 1 ? R.string.effect_help : R.string.picture_help));
             return;
         }
         String hint = live ? getString(R.string.background)

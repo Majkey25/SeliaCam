@@ -1,4 +1,22 @@
 <resources>
+    <string name="presets">Předvolby</string>
+    <string name="effects">Efekty</string>
+    <string name="adjust">Úpravy</string>
+    <string name="film">35 mm</string>
+    <string name="tape">VHS</string>
+    <string name="faded">Stará fotka</string>
+    <string name="retro">Retro</string>
+    <string name="grain">Zrno</string>
+    <string name="vhs">VHS</string>
+    <string name="leak">Prosvit</string>
+    <string name="glow">Záře</string>
+    <string name="strength">Síla</string>
+    <string name="percent">%1$d%%</string>
+    <string name="effect_count">Efekty · %1$d</string>
+    <string name="clear_effects">Vypnout efekty</string>
+    <string name="preset_help">Síla mění celý vzhled.</string>
+    <string name="look_strength">%1$s · %2$d%%</string>
+    <string name="effect_help">Klepnutím na název efekt zapneš nebo vypneš. Posuvníky je můžeš kombinovat.</string>
     <string name="picture">Obraz</string>
     <string name="natural">Původní</string>
     <string name="modern">Moderní</string>
@@ -10,8 +28,7 @@
     <string name="mono">Černobílý</string>
     <string name="custom">Vlastní</string>
     <string name="colors">Barvy</string>
-    <string name="tones">Jas</string>
-    <string name="detail">Detaily</string>
+    <string name="tones">Světlo a detaily</string>
     <string name="temperature">Teplota</string>
     <string name="tint">Odstín</string>
     <string name="yellow">Žlutá</string>
@@ -22,9 +39,9 @@
     <string name="shadows">Stíny</string>
     <string name="sharpness">Ostrost</string>
     <string name="vignette">Vinětace</string>
-    <string name="picture_help">Posuvníkem uložíš vlastní vzhled. Klepnutím na číslo ho vynuluješ.</string>
+    <string name="picture_help">Klepnutím na číslo ho vynuluješ.</string>
     <string name="effects_error">Filtry v tomto rozlišení nejsou dostupné. Odesílám původní obraz.</string>
-    <string name="reset_value">%1$s, %2$s. Vynulovat</string>
+    <string name="reset_value">%1$s, %2$s. Obnovit výchozí hodnotu</string>
     <string name="camera_label">Název kamery</string>
     <string name="save_name">Uložit</string>
     <string name="name_error">Zadej viditelný název o délce nejvýše 63 znaků.</string>

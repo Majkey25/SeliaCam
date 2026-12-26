@@ -53,16 +53,17 @@ Video stays on the cable or local network. No account is needed. The microphone 
 
 ## Adjust the picture
 
-Tap **Picture** below the camera controls. Choose **Modern** for a slightly cooler picture under warm indoor lights. It reduces yellow, lifts shadows and adds a little contrast and sharpness. **Original** keeps the camera colors and is the default after an upgrade.
+Tap **Picture** below the camera controls. In **Presets**, choose **Modern** for a slightly cooler picture under warm indoor lights. It reduces yellow, lifts shadows and adds a little contrast and sharpness. **Original** keeps the camera colors. An upgrade keeps your selected look.
 
 | What you want | What to change |
 | --- | --- |
-| Less yellow without cooling the whole picture | Start with **Original**. In **Color**, move **Yellow** to the left. Try −25 first. |
-| A brighter face in a dim room | Try **Bright**, then adjust **Shadows** and **Highlights** in **Light**. |
-| A different style | Try **Vivid**, **Cinema**, **Warm**, **Cool** or **Mono**. |
-| Fine control | Adjust warmth, tint and saturation in **Color**, brightness and contrast in **Light**, or sharpness and vignette in **Detail**. |
+| Less yellow without cooling the whole picture | Start with **Original**. In **Adjust**, move **Yellow** to the left. Try −25 first. |
+| A brighter face in a dim room | Try **Bright**, then adjust **Shadows** and **Highlights** in **Adjust**. |
+| A film or tape look | Choose **35 mm**, **VHS** or **Old photo**. Set **Strength** to blend the whole look with the camera image. |
+| Your own combination | In **Effects**, tap a name to toggle it or drag its slider. Try **Retro** at 60%, **Film grain** at 30% and **Vignette** at 25%. Add **VHS**, **Light leak** or **Glow** to taste. |
+| Fine control | Open **Adjust** for saturation, warmth, tint, yellow, brightness, contrast, highlights, shadows and sharpness. |
 
-Moving a slider saves all current values in **Custom**. Try another preset and tap **Custom** to return. Editing another preset replaces that one saved combination. Tap a number to reset just that control to zero.
+Editing an effect or adjustment saves the whole combination in **Custom**. Try another preset and tap **Custom** to return. Editing another preset replaces that one saved combination. Tap a number to reset its control. **Clear effects** keeps your color and light adjustments.
 
 Changes apply to both the live preview and the outgoing video. Opening **Picture** alone leaves the camera off. If the phone cannot apply filters at the selected resolution, SeliaCam shows a warning and uses the original picture. Try 720p on older phones. The 1.2 desktop receivers work with these controls.
 
@@ -119,7 +120,7 @@ To remove the Windows component, close camera clients and the tray helper, run `
 
 Use JDK 17, Android SDK 36 and the included Gradle wrapper. Build a debug APK with `gradlew.bat :app:assembleDebug` or run `./gradlew :app:assembleDebug` on Linux. For release builds, run `gradlew.bat :app:assembleRelease :app:lintRelease` and sign the unsigned APK with your own Android signing key.
 
-To check the GPU on a connected Android test device, install the debug app and its test APK. The test passes synthetic color patches through the renderer and checks orientation, selective yellow reduction, presets and saved adjustments. It does not open the camera.
+To check the GPU on a connected Android test device, install the debug app and its test APK. The test passes synthetic color patches through the renderer. It checks orientation, selective yellow reduction, animated grain, stacked effects, strength and saved adjustments. It does not open the camera.
 
 ```bat
 gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest

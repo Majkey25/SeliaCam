@@ -1,4 +1,22 @@
 <resources>
+    <string name="presets">Presets</string>
+    <string name="effects">Effects</string>
+    <string name="adjust">Adjust</string>
+    <string name="film">35 mm</string>
+    <string name="tape">VHS</string>
+    <string name="faded">Old photo</string>
+    <string name="retro">Retro</string>
+    <string name="grain">Film grain</string>
+    <string name="vhs">VHS</string>
+    <string name="leak">Light leak</string>
+    <string name="glow">Glow</string>
+    <string name="strength">Strength</string>
+    <string name="percent">%1$d%%</string>
+    <string name="effect_count">Effects · %1$d</string>
+    <string name="clear_effects">Clear effects</string>
+    <string name="preset_help">Strength controls the whole look.</string>
+    <string name="look_strength">%1$s · %2$d%%</string>
+    <string name="effect_help">Tap a name to switch an effect on or off. Mix effects with the sliders.</string>
     <string name="picture">Picture</string>
     <string name="natural">Original</string>
     <string name="modern">Modern</string>
@@ -10,8 +28,7 @@
     <string name="mono">Mono</string>
     <string name="custom">Custom</string>
     <string name="colors">Color</string>
-    <string name="tones">Light</string>
-    <string name="detail">Detail</string>
+    <string name="tones">Light &amp; detail</string>
     <string name="temperature">Warmth</string>
     <string name="tint">Tint</string>
     <string name="yellow">Yellow</string>
@@ -22,9 +39,9 @@
     <string name="shadows">Shadows</string>
     <string name="sharpness">Sharpness</string>
     <string name="vignette">Vignette</string>
-    <string name="picture_help">Move a slider to save a custom look. Tap a value to reset it.</string>
+    <string name="picture_help">Tap a number to reset it.</string>
     <string name="effects_error">Filters unavailable at this resolution. Sending the original picture.</string>
-    <string name="reset_value">%1$s, %2$s. Reset to zero</string>
+    <string name="reset_value">%1$s, %2$s. Reset value</string>
     <string name="camera_label">Camera name</string>
     <string name="save_name">Save</string>
     <string name="name_error">Enter a visible name of up to 63 characters.</string>

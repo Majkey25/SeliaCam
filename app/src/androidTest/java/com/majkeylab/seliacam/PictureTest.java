@@ -65,6 +65,7 @@ public final class PictureTest extends Instrumentation {
             Look.select(prefs, Look.Preset.NATURAL);
             renderer.look(new Look(prefs));
             near(render(renderer, sink)[0], 200, 190, 100);
+            testFilm(prefs, renderer, sink, original);
             result.putString("stream", "Picture tests passed. Yellow patch G-B: 90 -> " + warmth);
             finish(Activity.RESULT_OK, result);
         } catch (Throwable t) {
@@ -72,6 +73,56 @@ public final class PictureTest extends Instrumentation {
             finish(Activity.RESULT_CANCELED, result);
         } finally {
             prefs.edit().clear().apply();
+        }
+    }
+
+    private void testFilm(SharedPreferences prefs, Renderer renderer, ImageReader sink, int[][] original)
+            throws Exception {
+        new Look(prefs).adjust(prefs, Look.Tone.RETRO, 100);
+        renderer.look(new Look(prefs));
+        int[] print = render(renderer, sink)[0];
+        check(print[0] - print[1] > 18, "No warm highlights");
+        new Look(prefs).strength(prefs, 50);
+        renderer.look(new Look(prefs));
+        near(render(renderer, sink)[0], (print[0] + 200) / 2, (print[1] + 190) / 2, (print[2] + 100) / 2);
+        new Look(prefs).adjust(prefs, Look.Tone.GRAIN, 100);
+        Look.select(prefs, Look.Preset.FILM);
+        check(new Look(prefs).effectCount() >= 3, "Missing film layers");
+        Look.select(prefs, Look.Preset.CUSTOM);
+        Look stack = new Look(prefs);
+        check(stack.get(Look.Tone.RETRO) == 100 && stack.get(Look.Tone.GRAIN) == 100
+                && stack.strength == 50, "Lost custom layers or strength");
+        renderer.look(stack);
+        int[][] first = render(renderer, sink);
+        int[][] second = render(renderer, sink);
+        int change = 0;
+        for (int i = 4; i < first.length; i++) change += Math.abs(first[i][0] - second[i][0]);
+        check(change > 100, "Film grain is static");
+        stack.strength(prefs, 0);
+        new Look(prefs).adjust(prefs, Look.Tone.SATURATION, -100);
+        check(new Look(prefs).strength == 0, "Edit reactivated a bypassed look");
+        new Look(prefs).clearEffects(prefs);
+        check(new Look(prefs).strength == 0, "Clearing effects reactivated a bypassed look");
+        renderer.look(new Look(prefs));
+        int[][] bypass = render(renderer, sink);
+        for (int i = 0; i < original.length; i++) near(bypass[i], original[i][0], original[i][1], original[i][2]);
+        Look.select(prefs, Look.Preset.FILM);
+        new Look(prefs).adjust(prefs, Look.Tone.SATURATION, -100);
+        renderer.look(new Look(prefs));
+        for (int[] patch : render(renderer, sink)) near(patch, patch[0], patch[0], patch[0]);
+        new Look(prefs).clearEffects(prefs);
+        Look clear = new Look(prefs);
+        check(clear.effectCount() == 0 && clear.get(Look.Tone.SATURATION) == -100, "Clear changed adjustments");
+        for (Look.Tone effect : new Look.Tone[]{Look.Tone.VHS, Look.Tone.LEAK, Look.Tone.GLOW, Look.Tone.VIGNETTE}) {
+            Look.select(prefs, Look.Preset.NATURAL);
+            new Look(prefs).adjust(prefs, effect, 100);
+            renderer.look(new Look(prefs));
+            int[][] filtered = render(renderer, sink);
+            boolean changed = false;
+            for (int i = 0; i < filtered.length; i++) {
+                if (Math.abs(filtered[i][0] - original[i][0]) > 5) changed = true;
+            }
+            check(changed, "Missing effect " + effect);
         }
     }
 
@@ -93,10 +144,12 @@ public final class PictureTest extends Instrumentation {
                 if (image != null) {
                     Image.Plane plane = image.getPlanes()[0];
                     ByteBuffer bytes = plane.getBuffer();
-                    int[][] rgb = new int[4][3];
+                    // Four patch centers, followed by a strip of the same flat gray.
+                    int[][] rgb = new int[32][3];
                     for (int i = 0; i < rgb.length; i++) {
-                        int offset = (32 + i % 2 * 64) * plane.getPixelStride()
-                                + (32 + i / 2 * 64) * plane.getRowStride();
+                        int x = i < 4 ? 32 + i % 2 * 64 : 4 + (i - 4) * 2;
+                        int y = i < 4 ? 32 + i / 2 * 64 : 94 + i % 4;
+                        int offset = x * plane.getPixelStride() + y * plane.getRowStride();
                         for (int j = 0; j < 3; j++) rgb[i][j] = bytes.get(offset + j) & 255;
                     }
                     return rgb;

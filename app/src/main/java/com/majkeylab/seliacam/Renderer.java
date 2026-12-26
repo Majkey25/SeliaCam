@@ -59,10 +59,15 @@ final class Renderer implements AutoCloseable {
             uniform vec4 curve;
             uniform vec2 color;
             uniform vec2 detail;
+            uniform vec4 film;
+            uniform float glow;
+            uniform float strength;
+            uniform float phase;
             const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 
             void main() {
-                vec3 c = texture2D(frame, uv).rgb;
+                vec3 source = texture2D(frame, uv).rgb;
+                vec3 c = source;
                 if (detail.x > 0.0) {
                     vec3 around = texture2D(frame, uv + vec2(texel.x, 0.0)).rgb
                             + texture2D(frame, uv - vec2(texel.x, 0.0)).rgb
@@ -80,6 +85,31 @@ final class Renderer implements AutoCloseable {
                 vec3 dark = 1.0 - c;
                 c += curve.w * c * dark * dark * dark;
 
+                if (glow > 0.0) {
+                    // Soft diffusion from nearby highlights without a second render pass.
+                    vec2 d = texel * 4.5;
+                    vec3 blur = 0.25 * (texture2D(frame, uv + d).rgb + texture2D(frame, uv - d).rgb
+                            + texture2D(frame, uv + vec2(d.x, -d.y)).rgb
+                            + texture2D(frame, uv + vec2(-d.x, d.y)).rgb);
+                    c += glow * (1.0 - c) * blur * smoothstep(0.25, 0.95, dot(blur, LUMA));
+                }
+                if (film.x > 0.0) {
+                    // Lift the black point and cross-fade cool shadows into warm highlights.
+                    vec3 printColor = mix(vec3(0.055, 0.095, 0.16), vec3(1.0, 0.91, 0.72), c);
+                    c = mix(c, printColor, film.x);
+                }
+                if (film.z > 0.0) {
+                    vec2 shift = vec2(3.0 * texel.x, 0.0);
+                    vec3 bleed = vec3(texture2D(frame, uv + shift).r, source.g,
+                            texture2D(frame, uv - shift).b);
+                    c += film.z * (bleed - source) * 0.65;
+                    c *= 1.0 - film.z * 0.22 * step(0.5, fract(uv.y / (texel.y * 4.0)));
+                }
+                if (film.w > 0.0) {
+                    vec2 edge = place - vec2(-1.1, 0.45);
+                    float flare = 1.0 - smoothstep(0.0, 1.2, dot(edge, edge));
+                    c += (1.0 - c) * vec3(1.0, 0.42, 0.12) * flare * film.w;
+                }
                 float y = dot(c, LUMA);
                 // Yellow has similar red and green and less blue. Fade out toward orange,
                 // green and neutral grays. Change chroma without shifting hue or luma.
@@ -89,7 +119,15 @@ final class Renderer implements AutoCloseable {
                 c = mix(vec3(y), c, color.x * (1.0 + color.y * mask));
 
                 c *= 1.0 - detail.y * smoothstep(0.3, 2.0, dot(place, place));
-                gl_FragColor = vec4(c, 1.0);
+                if (film.y > 0.0) {
+                    // Two-pixel grains survive compression. Both targets use the same camera grid.
+                    vec2 cell = floor(uv / (2.0 * texel));
+                    vec2 seed = fract(cell * vec2(0.1031, 0.0973) + phase);
+                    seed += dot(seed, seed.yx + 7.19);
+                    float noise = fract((seed.x + seed.y) * seed.x);
+                    c += (noise - 0.5) * film.y * (0.08 + 0.88 * y * (1.0 - y));
+                }
+                gl_FragColor = vec4(mix(source, clamp(c, 0.0, 1.0), strength), 1.0);
             }
             """;
 
@@ -108,6 +146,7 @@ final class Renderer implements AutoCloseable {
     private SurfaceTexture camera;
     private Surface input;
     private int texture, crop, balance, curve, color, detail;
+    private int film, glow, strength, phase, frameIndex;
     private final float[] matrix = new float[16];
     // glVertexAttribPointer reads the client buffer on every draw.
     private final FloatBuffer corners = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -194,6 +233,10 @@ final class Renderer implements AutoCloseable {
         curve = GLES20.glGetUniformLocation(program, "curve");
         color = GLES20.glGetUniformLocation(program, "color");
         detail = GLES20.glGetUniformLocation(program, "detail");
+        film = GLES20.glGetUniformLocation(program, "film");
+        glow = GLES20.glGetUniformLocation(program, "glow");
+        strength = GLES20.glGetUniformLocation(program, "strength");
+        phase = GLES20.glGetUniformLocation(program, "phase");
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "texel"),
                 1f / size.getWidth(), 1f / size.getHeight());
         corners.put(new float[]{-1, -1, 1, -1, -1, 1, 1, 1}).position(0);
@@ -241,6 +284,10 @@ final class Renderer implements AutoCloseable {
                 look.get(HIGHLIGHTS) / 100f, look.get(SHADOWS) / 100f);
         GLES20.glUniform2f(color, 1 + look.get(SATURATION) / 100f, look.get(YELLOW) / 100f);
         GLES20.glUniform2f(detail, look.get(SHARPNESS) / 50f, look.get(VIGNETTE) / 125f);
+        GLES20.glUniform4f(film, look.get(RETRO) / 100f, look.get(GRAIN) / 100f,
+                look.get(VHS) / 100f, look.get(LEAK) / 100f);
+        GLES20.glUniform1f(glow, look.get(GLOW) / 100f);
+        GLES20.glUniform1f(strength, look.strength / 100f);
     }
 
     private void draw() {
@@ -250,6 +297,8 @@ final class Renderer implements AutoCloseable {
             camera.updateTexImage();
             long timestamp = camera.getTimestamp();
             if (submitted && timestamp == lastTimestamp) return;
+            frameIndex = (frameIndex + 317) % 1024;
+            GLES20.glUniform1f(phase, frameIndex / 1024f);
             // The matrix also rotates the sensor upright. The receiver expects raw sensor
             // orientation, so keep only the valid buffer area that the matrix describes.
             camera.getTransformMatrix(matrix);
