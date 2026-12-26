@@ -40,10 +40,42 @@ static void checkReduction(int width, int height, Mode out) {
     }
 }
 
+// Compare the row cache and SIMD path against a scalar, per-pixel reference.
+// Check the padding and non-vector tail as well as both interleaved components.
+static void checkResize(int w, int h, Mode out, int width, int height) {
+    std::vector<BYTE> input(w * h * 3 / 2), actual(out.bytes(), 0xcd);
+    for (size_t i = 0; i < input.size(); ++i) input[i] = BYTE(i * 83 + i / w * 19);
+    render(input.data(), w, h, actual.data(), out);
+    int left = (out.width - width) / 4 * 2, top = (out.height - height) / 2;
+    for (int j = 0; j < out.height; ++j) for (int i = 0; i < out.width; ++i) {
+        int x = i - left, y = j - top;
+        auto pixel = actual.data() + 2 * (j * out.width + i);
+        if (x < 0 || y < 0 || x >= width || y >= height) {
+            assert(pixel[0] == 16 && pixel[1] == 128);
+            continue;
+        }
+        for (int channel = 0; channel < 2; ++channel) {
+            int step = 1 + channel;
+            auto u = tap(x / step, w / step, width / step);
+            auto v = tap(y, h / step, height);
+            auto line = [&](int row) {
+                auto p = input.data() + (channel * h + row) * w + x % step;
+                return (256 - u.weight) * p[u.a * step] + u.weight * p[u.b * step];
+            };
+            int sum = (256 - v.weight) * line(v.a) + v.weight * line(v.b);
+            assert(pixel[channel] == (sum + 32768) / 65536);
+        }
+    }
+}
+
 static void frames() {
     checkReduction(24, 12, {16, 8});
     checkReduction(24, 12, {12, 6});
     checkReduction(24, 12, {8, 4});
+    checkResize(16, 8, {24, 12}, 24, 12);
+    checkResize(10, 4, {30, 12}, 30, 12);
+    checkResize(18, 32, {64, 36}, 20, 36);
+    checkResize(16, 2, {16, 2}, 16, 2);
     assert(!validSize(0, 0) && !validSize(3, 480) && !validSize(MAXDWORD, 2));
     assert(!validSize(1920, 1920) && validSize(1080, 1920) && validSize(1920, 1080));
     assert(!freshAt(100, 0) && !freshAt(100, 101));
@@ -71,7 +103,10 @@ static void frames() {
         render(input.data(), size.width, size.height, actual.data(), size);
         for (int i = 0; i < area; ++i) {
             assert(actual[2*i] == input[i]);
-            assert(actual[2*i+1] == input[area + i / size.width / 2 * size.width + i % size.width]);
+            int y = i / size.width;
+            int neighbor = std::clamp(y / 2 + ((y & 1) ? 1 : -1), 0, size.height / 2 - 1);
+            auto uv = input.data() + area + i % size.width;
+            assert(actual[2*i+1] == (3 * uv[y/2 * size.width] + uv[neighbor * size.width] + 2) / 4);
         }
     }
 }

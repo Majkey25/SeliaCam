@@ -1,5 +1,6 @@
 package com.majkeylab.seliacam;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -17,7 +18,19 @@ public final class CaptureAvcTest {
         return b;
     }
 
-    private static void expect(byte[] actual, int... bytes) {
+    private static byte[] payload(CaptureAvc.Packet packet) throws IOException {
+        if (packet == null) return null;
+        ByteArrayOutputStream wire = new ByteArrayOutputStream();
+        long pts = 0x0102030405060708L;
+        packet.write(wire, pts, 5);
+        ByteBuffer b = ByteBuffer.wrap(wire.toByteArray());
+        if (b.getInt() != packet.size() || b.getLong() != pts || b.get() != 5 || b.remaining() != packet.size())
+            throw new AssertionError("Wrong video header or stale packet tail");
+        return Arrays.copyOfRange(b.array(), 13, b.limit());
+    }
+
+    private static void expect(CaptureAvc.Packet packet, int... bytes) throws IOException {
+        byte[] actual = payload(packet);
         boolean matches = bytes.length == 0 ? actual == null
                 : actual != null && data(bytes).equals(ByteBuffer.wrap(actual));
         if (!matches) {
@@ -48,7 +61,7 @@ public final class CaptureAvcTest {
         avc.format(sps, data(0, 0, 0, 1, 104, 8));
         ByteBuffer ambiguous = ByteBuffer.allocate(304);
         ambiguous.putInt(0, 300).put(4, (byte)65);
-        byte[] converted = avc.read(ambiguous, false, false, false);
+        byte[] converted = payload(avc.read(ambiguous, false, false, false));
         if (ByteBuffer.wrap(converted).getInt() != 1 || converted[4] != 65)
             throw new AssertionError("Misread a 300-byte unit as a three-byte start code");
         expect(avc.read(data(0, 0, 0, 2, 65, 3, 0, 0, 0, 2, 65, 8), false, false, false),
@@ -56,6 +69,21 @@ public final class CaptureAvcTest {
         expect(avc.read(data(0, 0, 0, 2), false, true, true));
         expect(avc.read(data(101, 2), false, false, false),
                 0, 0, 0, 1, 103, 7, 0, 0, 0, 1, 104, 8, 0, 0, 0, 1, 101, 2);
+        // A shorter, malformed packet must not borrow bytes from the previous one.
+        reject(avc, data(0, 0, 0, 6, 65, 1));
+
+        avc = new CaptureAvc();
+        avc.format(sps, null);
+        expect(avc.read(data(0, 0, 0, 1, 101), false, false, true));
+        ByteBuffer tail = ByteBuffer.allocateDirect(100_000);
+        tail.put(99_999, (byte) 77);
+        CaptureAvc.Packet big = avc.read(tail, false, true, false);
+        byte[] bytes = payload(big);
+        if (bytes.length != 100_011 || bytes[4] != 103 || bytes[10] != 101 || bytes[100_010] != 77)
+            throw new AssertionError("Lost split key frame during growth");
+        CaptureAvc.Packet shortFrame = avc.read(data(0, 0, 1, 65, 3), false, false, false);
+        if (shortFrame != big) throw new AssertionError("Packet was not reused");
+        expect(shortFrame, 0, 0, 1, 65, 3);
 
         avc = new CaptureAvc();
         expect(avc.read(data(0, 0, 0, 1, 103, 7, 0, 0, 0, 1, 104, 8), true, false, false));

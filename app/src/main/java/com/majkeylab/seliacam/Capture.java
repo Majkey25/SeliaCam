@@ -35,7 +35,7 @@ import static android.hardware.camera2.CaptureRequest.*;
 /** One connection. Camera, encoder and settings callbacks share a single looper. */
 final class Capture implements AutoCloseable {
     interface Listener {
-        void frame(byte[] annexB, long ptsUs) throws IOException;
+        void frame(CaptureAvc.Packet packet, long ptsUs) throws IOException;
         void measured(int fps, int kbps);
         void reconnect();
         void error(String message);
@@ -45,7 +45,7 @@ final class Capture implements AutoCloseable {
     private final CameraManager manager;
     private final Listener listener;
     private final HandlerThread worker = new HandlerThread("SeliaCam capture");
-    private final CaptureAvc avc = new CaptureAvc();
+    private CaptureAvc avc;
     private Handler handler;
     private volatile boolean closed;
 
@@ -143,6 +143,8 @@ final class Capture implements AutoCloseable {
             }
             encoder = MediaCodec.createEncoderByType("video/avc");
             try {
+                // Parameter sets and partial frames belong to this encoder only.
+                avc = new CaptureAvc();
                 encoder.setCallback(output);
                 encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 input = encoder.createInputSurface();
@@ -412,7 +414,7 @@ final class Capture implements AutoCloseable {
         @Override public void onOutputBufferAvailable(MediaCodec codec, int index, MediaCodec.BufferInfo b) {
             if (closed || codec != encoder) return;
             try {
-                byte[] frame = null;
+                CaptureAvc.Packet frame = null;
                 if (b.size > 0) {
                     frame = avc.read(codec.getOutputBuffer(index),
                             (b.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0,
@@ -423,7 +425,7 @@ final class Capture implements AutoCloseable {
                 if (frame != null && !closed) {
                     long before = SystemClock.elapsedRealtime();
                     listener.frame(frame, b.presentationTimeUs);
-                    if (!closed && rate.sent(frame.length, before, SystemClock.elapsedRealtime())) {
+                    if (!closed && rate.sent(frame.size(), before, SystemClock.elapsedRealtime())) {
                         listener.measured(rate.fps(), rate.kbps());
                         if (rate.target() != appliedBitrate) setBitrate(rate.target());
                     }

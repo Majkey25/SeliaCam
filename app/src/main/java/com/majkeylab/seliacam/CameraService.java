@@ -145,7 +145,9 @@ public final class CameraService extends Service {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SeliaCam:stream");
         AtomicBoolean failed = new AtomicBoolean();
         Microphone mic = null;
-        DataOutputStream packets = new DataOutputStream(new BufferedOutputStream(output, 65536));
+        // A 20 ms PCM packet fits here. Larger, already assembled video packets
+        // pass through the buffer in a single write.
+        DataOutputStream packets = new DataOutputStream(new BufferedOutputStream(output, 2048));
         fps = kbps = 0;
         width = height = 0;
         try {
@@ -161,13 +163,10 @@ public final class CameraService extends Service {
                     width = w;
                     height = h;
                 }
-                @Override public void frame(byte[] bytes, long pts) throws IOException {
+                @Override public void frame(CaptureAvc.Packet packet, long pts) throws IOException {
                     Settings s = settings;
                     synchronized (packets) {
-                        packets.writeInt(bytes.length);
-                        packets.writeLong(pts);
-                        packets.writeByte(s.rotation / 90 | (s.mirror ? 4 : 0));
-                        packets.write(bytes);
+                        packet.write(packets, pts, s.rotation / 90 | (s.mirror ? 4 : 0));
                         packets.flush();
                     }
                     if (!live && owner == link) {

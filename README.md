@@ -114,7 +114,9 @@ The Android app processes Camera2 frames with OpenGL ES on the phone and draws t
 
 Windows Media Foundation decodes the video to a shared NV12 buffer. An in-process DirectShow filter publishes YUY2 to each viewer. A separate bounded ring buffer carries optional PCM audio. Local applications in the same Windows account are within the trust boundary. SeliaCam has no cloud service, analytics or recording feature. A client preview counts as camera use.
 
-Windows offers 1080p first when the client has no size preference. Clients can still pick 720p or 360p. For best detail match the phone and client resolutions. The filter averages brightness and color over each output pixel when reducing between the three standard sizes. If the previous frame would repeat, it can wait up to 12 ms for the decoder within the current frame interval. It keeps only the latest image.
+Windows offers 1080p first when the client has no size preference. Clients can still pick 720p or 360p. For best detail match the phone and client resolutions. At native resolution the filter preserves luma and interpolates color between neighboring NV12 rows. It averages brightness and color when reducing between the three standard sizes. When enlarging the image it reuses scaled rows and rounds only at the final output. If the previous frame would repeat, it can wait up to 12 ms for the decoder within the current frame interval. It keeps only the latest image.
+
+Android assembles each H.264 frame and its 13-byte header in one reusable buffer. The capture callback releases the codec buffer before writing the packet. The same wire format works over USB, Wi-Fi and tethering with existing receivers.
 
 This is a user-mode DirectShow source. It works with compatible x64 clients. Applications that only accept hardware UVC devices, 32-bit filters or Media Foundation camera sources may not list it. It does not replace the phone's USB firmware.
 

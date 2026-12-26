@@ -27,13 +27,20 @@ inline void black(BYTE* dest, Mode out) {
 }
 
 // Packed YUY2 is understood by both Chromium's DirectShow path and FFmpeg.
-// Most cameras can skip scaling and just interleave the two planes with SSE2.
+// NV12 chroma sits between two luma rows. Reconstruct the chroma at each
+// YUY2 row center with 3/4 of this sample and 1/4 of its nearest neighbor.
 inline void pack(const BYTE* src, BYTE* dst, Mode out) {
     const BYTE* uv = src + out.width * out.height;
     for (int row = 0; row < out.height; ++row) {
+        const BYTE* neighbor = (row == 0 || row == out.height - 1) ? uv
+            : uv + ((row & 1) ? out.width : -out.width);
         for (int x = 0; x < out.width; x += 16) {
             __m128i y = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + x));
             __m128i c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(uv + x));
+            __m128i n = _mm_loadu_si128(reinterpret_cast<const __m128i*>(neighbor + x));
+            // avg rounds up. Round the midpoint down to avoid a double rounding bias.
+            __m128i odd = _mm_and_si128(_mm_xor_si128(c, n), _mm_set1_epi8(1));
+            c = _mm_avg_epu8(c, _mm_sub_epi8(_mm_avg_epu8(c, n), odd));
             _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 2*x), _mm_unpacklo_epi8(y, c));
             _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 2*x + 16), _mm_unpackhi_epi8(y, c));
         }
@@ -50,11 +57,60 @@ inline Tap tap(int x, int input, int output) {
     return {p >> 8, std::min(input - 1, (p >> 8) + 1), p & 255};
 }
 
-inline BYTE sample(const BYTE* a, const BYTE* b, Tap x, int y) {
-    int top = (256 - x.weight) * a[x.a] + x.weight * a[x.b];
-    int bottom = (256 - x.weight) * b[x.a] + x.weight * b[x.b];
-    return BYTE(((256 - y) * top + y * bottom + 32768) >> 16);
-}
+// Adjacent output rows often share source rows. Cache the two horizontal
+// interpolations per plane in Q8, so the vertical blend rounds only once.
+template<int Step>
+class ScaledRows {
+    const BYTE* source;
+    int stride, width;
+    Tap columns[1920 / Step];
+    int cached[2]{-1, -1};
+    WORD rows[2][1920];
+public:
+    ScaledRows(const BYTE* src, int w, int target) : source(src), stride(w), width(target) {
+        for (int i = 0; i < width / Step; ++i)
+            columns[i] = tap(i, w / Step, width / Step);
+    }
+
+    const WORD* get(int row) {
+        int slot = row & 1;
+        WORD* out = rows[slot];
+        if (cached[slot] == row) return out;
+        const BYTE* line = source + row * stride;
+        for (int i = 0; i < width / Step; ++i) {
+            auto t = columns[i];
+            for (int j = 0; j < Step; ++j) {
+                int a = line[t.a * Step + j], b = line[t.b * Step + j];
+                out[i * Step + j] = WORD(256 * a + t.weight * (b - a));
+            }
+        }
+        cached[slot] = row;
+        return out;
+    }
+};
+
+struct Blend {
+    const WORD *a, *b;
+    int weight;
+
+    BYTE one(int x) const {
+        return BYTE(((256 - weight) * a[x] + weight * b[x] + 32768) >> 16);
+    }
+
+    __m128i eight(int x) const {
+        // madd operates on signed words. Center both rows, then undo the
+        // offset in the 32-bit accumulator together with the rounding term.
+        auto sign = _mm_set1_epi16(-32768);
+        auto top = _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a + x)), sign);
+        auto bottom = _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(b + x)), sign);
+        auto weights = _mm_set1_epi32((weight << 16) | (256 - weight));
+        auto mix = [&](const __m128i pairs) {
+            auto sum = _mm_madd_epi16(pairs, weights);
+            return _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(32768 * 257)), 16);
+        };
+        return _mm_packs_epi32(mix(_mm_unpacklo_epi16(top, bottom)), mix(_mm_unpackhi_epi16(top, bottom)));
+    }
+};
 
 // Exact area averages for the three reductions between 1080p, 720p and 360p.
 // Integrate in units of 1/D of an input pixel, rounding only after both axes.
@@ -80,17 +136,18 @@ struct AreaRow {
         else return first * a[x] + second * b[x];
     }
 
-    template<int Step, int Horizontal>
-    BYTE pixel(int x, int i) const {
-        int total = 0;
-        if constexpr (Horizontal == 2) {
-            // The two output pixels cover [0, 1.5) and [1.5, 3).
-            int left = (i & 1) ? 1 : 2;
-            total = left * sum(x) + (3 - left) * sum(x + Step);
-        } else {
-            total = sum(x) + sum(x + Step);
-            if constexpr (N == 3) total += sum(x + 2 * Step);
-        }
+    // At 3:2 the middle input column contributes to both neighbors.
+    template<int Step>
+    void pair(int x, BYTE* dst) const {
+        int center = sum(x + Step) + 4;
+        dst[0] = BYTE((2 * sum(x) + center) / 9);
+        dst[2 * Step] = BYTE((center + 2 * sum(x + 2 * Step)) / 9);
+    }
+
+    template<int Step>
+    BYTE pixel(int x) const {
+        int total = sum(x) + sum(x + Step);
+        if constexpr (N == 3) total += sum(x + 2 * Step);
         return BYTE((total + N * N / 2) / (N * N));
     }
 };
@@ -100,12 +157,21 @@ inline void reduce(const BYTE* src, int w, int h, BYTE* dst, Mode out) {
     for (int y = 0; y < out.height; ++y) {
         AreaRow<N, D> luma(src, w, y);
         AreaRow<N, 2 * D> chroma(src + w * h, w, y);
-        for (int x = 0; x < out.width; x += 2) {
-            int u = x / 2 * N / D * 2;
-            dst[2*x] = luma.template pixel<1,D>(x * N / D, x);
-            dst[2*x+1] = chroma.template pixel<2,D>(u, x / 2);
-            dst[2*x+2] = luma.template pixel<1,D>((x + 1) * N / D, x + 1);
-            dst[2*x+3] = chroma.template pixel<2,D>(u + 1, x / 2);
+        if constexpr (D == 2) {
+            // Six input pixels produce four YUY2 pixels (two U and two V).
+            for (int i = 0, x = 0; i < w; i += 6, x += 8) {
+                luma.template pair<1>(i, dst + x);
+                luma.template pair<1>(i + 3, dst + x + 4);
+                chroma.template pair<2>(i, dst + x + 1);
+                chroma.template pair<2>(i + 1, dst + x + 3);
+            }
+        } else {
+            for (int i = 0, x = 0; i < w; i += 2 * N, x += 4) {
+                dst[x] = luma.template pixel<1>(i);
+                dst[x+1] = chroma.template pixel<2>(i);
+                dst[x+2] = luma.template pixel<1>(i + N);
+                dst[x+3] = chroma.template pixel<2>(i + 1);
+            }
         }
         dst += out.width * 2;
     }
@@ -125,26 +191,21 @@ inline void render(const BYTE* src, int w, int h, BYTE* dst, Mode out) {
     if (width != out.width || height != out.height) black(dst, out);
     if (!width || !height) return;
     dst += (out.width - width) / 4 * 4 + (out.height - height) * out.width;
-    Tap columns[1920];
-    Tap chroma[960];
-    for (int x = 0; x < width; ++x) columns[x] = tap(x, w, width);
-    for (int x = 0; x < width / 2; ++x) {
-        auto u = tap(x, w / 2, width / 2);
-        chroma[x] = {2 * u.a, 2 * u.b, u.weight};
-    }
+    ScaledRows<1> luma(src, w, width);
+    ScaledRows<2> chroma(src + w * h, w, width);
     for (int row = 0; row < height; ++row) {
         auto y = tap(row, h, height);
-        auto a = src + y.a * w;
-        auto b = src + y.b * w;
-        auto v = h == height ? Tap{row/2, row/2, 0} : tap(row, h / 2, height);
-        auto uv = src + w * (h + v.a);
-        auto next = src + w * (h + v.b);
-        for (int x = 0; x < width; x += 2) {
-            auto u = chroma[x/2];
-            dst[x*2] = sample(a, b, columns[x], y.weight);
-            dst[x*2+1] = sample(uv, next, u, v.weight);
-            dst[x*2+2] = sample(a, b, columns[x+1], y.weight);
-            dst[x*2+3] = sample(uv + 1, next + 1, u, v.weight);
+        auto v = tap(row, h / 2, height);
+        Blend brightness{luma.get(y.a), luma.get(y.b), y.weight};
+        Blend color{chroma.get(v.a), chroma.get(v.b), v.weight};
+        int x = 0;
+        for (; x + 8 <= width; x += 8) {
+            auto pixels = _mm_or_si128(brightness.eight(x), _mm_slli_epi16(color.eight(x), 8));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 2*x), pixels);
+        }
+        for (; x < width; ++x) {
+            dst[x*2] = brightness.one(x);
+            dst[x*2+1] = color.one(x);
         }
         dst += out.width * 2;
     }
