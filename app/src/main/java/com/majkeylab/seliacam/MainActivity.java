@@ -743,7 +743,7 @@ public final class MainActivity extends Activity {
         EditText name = new EditText(this);
         name.setSingleLine(true);
         name.setHint(R.string.camera_label);
-        name.setText(CameraLabel.display(prefs.getString(CameraLabel.KEY, null)));
+        name.setText(Settings.cameraLabel(prefs));
         name.selectAll();
         form.addView(name);
         for (String value : new LinkedHashSet<>(Arrays.asList(model, CameraLabel.DEFAULT))) {
@@ -775,7 +775,7 @@ public final class MainActivity extends Activity {
 
     private void settings() {
         TextView label = button(getString(R.string.camera_label) + "    " +
-                CameraLabel.display(prefs.getString(CameraLabel.KEY, null)), R.drawable.ic_camera, this::chooseName);
+                Settings.cameraLabel(prefs), R.drawable.ic_camera, this::chooseName);
         label.setGravity(Gravity.CENTER_VERTICAL);
         label.setSingleLine(true);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);

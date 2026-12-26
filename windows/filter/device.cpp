@@ -676,6 +676,13 @@ LSTATUS registration(const Device& device, LPCWSTR file) {
         LSTATUS second = removeKey(server);
         return first ? first : second;
     }
+    // Only migrate the old default when updating the previous filter registration.
+    wchar_t previous[64]{};
+    DWORD previousBytes = sizeof(previous);
+    const bool upgrading = device.id == videoDevice.id &&
+        RegGetValueW(HKEY_CURRENT_USER, server, nullptr, RRF_RT_REG_SZ,
+                     nullptr, previous, &previousBytes) == ERROR_SUCCESS &&
+        wcscmp(previous, L"SeliaCam") == 0;
     LSTATUS error = setText(server, nullptr, device.name);
     if (!error) error = setText(dll, nullptr, file);
     if (!error) error = setText(dll, L"ThreadingModel", L"Both");
@@ -686,7 +693,7 @@ LSTATUS registration(const Device& device, LPCWSTR file) {
     if (!error && (device.id != videoDevice.id ||
         RegGetValueW(HKEY_CURRENT_USER, instance, L"FriendlyName", RRF_RT_REG_SZ,
                      nullptr, current, &bytes) != ERROR_SUCCESS || !*current ||
-        wcscmp(current, L"SeliaCam") == 0))
+        (upgrading && wcscmp(current, previous) == 0)))
         error = setText(instance, L"FriendlyName", device.name);
     return error;
 }

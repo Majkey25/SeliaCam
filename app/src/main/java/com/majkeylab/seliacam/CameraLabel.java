@@ -4,11 +4,12 @@ import java.util.Locale;
 
 final class CameraLabel {
     static final String DEFAULT = "Lensvia";
-    static final String KEY = "cameraLabel";
+    static final String KEY = "cameraLabelV2";
 
     // Existing installs can store the old default explicitly.
-    static String display(String saved) {
-        return "SeliaCam".equals(saved) || !valid(saved) ? DEFAULT : saved;
+    static String display(String saved, String legacy) {
+        if (valid(saved)) return saved;
+        return "SeliaCam".equals(legacy) || !valid(legacy) ? DEFAULT : legacy;
     }
 
     static String model(String manufacturer, String model) {

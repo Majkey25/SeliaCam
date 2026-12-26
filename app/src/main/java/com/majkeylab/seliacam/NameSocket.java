@@ -38,7 +38,7 @@ final class NameSocket {
     }
 
     static void send(SharedPreferences prefs, DataOutputStream out) throws IOException {
-        String name = CameraLabel.display(prefs.getString(CameraLabel.KEY, null));
+        String name = Settings.cameraLabel(prefs);
         out.writeBytes("NAME " + Base64.encodeToString(name.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) + "\n");
         out.flush();
     }

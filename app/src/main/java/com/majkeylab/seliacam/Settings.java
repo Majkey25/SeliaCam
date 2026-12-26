@@ -8,6 +8,11 @@ final class Settings {
     final boolean torch, autoTorch, stabilization, lockFocus, lockWhiteBalance, mirror, mic;
     final float zoom;
 
+    static String cameraLabel(SharedPreferences prefs) {
+        return CameraLabel.display(prefs.getString(CameraLabel.KEY, null),
+                prefs.getString("cameraLabel", null));
+    }
+
     Settings(SharedPreferences p) {
         camera = p.getString("camera", "0");
         width = p.getInt("width", 1280);
