@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+import warnings
 
 import av
 import numpy as np
@@ -108,7 +109,13 @@ def manual(ip):
         print("Phone fingerprint", pin[:8].hex(" ", 2).upper())
     if input("Does this match the phone exactly? [y/N] ").strip().lower() != "y":
         raise ValueError("Cancelled")
-    code = getpass.getpass("Phone PIN (8 digits) ")
+    # getpass can fall back to echoed stdin. Stop before it reads the PIN.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            code = getpass.getpass("Phone PIN (8 digits) ")
+        except getpass.GetPassWarning:
+            raise RuntimeError("Pairing requires a terminal with hidden input. Open a terminal and retry.") from None
     if not re.fullmatch("[0-9]{8}", code):
         raise ValueError("Invalid PIN")
     with tls(ip, pin) as (sock, _):

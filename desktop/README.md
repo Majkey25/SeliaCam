@@ -52,6 +52,8 @@ Open SeliaCam on Android, choose a connection and tap **Enable webcam**. Start t
 | USB tethering | Enable tethering, choose **Tether** and follow the same PIN pairing steps, using the tether address. Tethering may share mobile data. |
 | Wireless debugging | For an existing authorized wireless ADB connection, choose **USB** on Android and run `python seliacam.py --serial SERIAL` with the exact transport from `adb devices`. |
 
+Use a terminal that can hide your PIN for manual pairing. If the terminal cannot hide what you type, SeliaCam stops before reading the PIN.
+
 Network pairing uses TLS with a pinned certificate. Allow TCP port 47562 between the two devices on a trusted local network. Credentials stay in memory for the session. Pair again on the next launch.
 
 ## Optional audio
