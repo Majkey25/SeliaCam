@@ -108,6 +108,43 @@ class ReceiverTest(unittest.TestCase):
                 pass
             remove.assert_called_once()
 
+    def test_forward_cleanup_is_scoped_to_the_allocated_port(self):
+        with patch("subprocess.check_output", return_value="32123\n"), \
+             patch("subprocess.run") as remove, patch("sys.stderr") as errors:
+            with self.assertRaisesRegex(ValueError, "stream ended"):
+                with sc.adb("test-device") as address:
+                    self.assertEqual(address, ("127.0.0.1", 32123))
+                    raise ValueError("stream ended")
+        remove.assert_called_once()
+        self.assertEqual(remove.call_args.args[0],
+                         ["adb", "-s", "test-device", "forward", "--remove", "tcp:32123"])
+        errors.write.assert_not_called()
+
+    def test_forward_cleanup_warns_without_hiding_stream_error(self):
+        for error in (sc.subprocess.CalledProcessError(1, ["adb"]),
+                      sc.subprocess.TimeoutExpired(["adb"], 5), FileNotFoundError()):
+            with self.subTest(error=type(error)), patch("subprocess.check_output", return_value="32123"), \
+                 patch("subprocess.run", side_effect=error) as remove, patch("sys.stderr") as errors:
+                with self.assertRaisesRegex(ValueError, "stream ended"):
+                    with sc.adb("test-device"):
+                        raise ValueError("stream ended")
+                remove.assert_called_once()
+                self.assertTrue(remove.call_args.kwargs["check"])
+                self.assertIn("tcp:32123", str(errors.write.call_args_list))
+                self.assertNotIn("test-device", str(errors.write.call_args_list))
+
+    def test_camera_cleanup_warns_only_for_owned_device(self):
+        with patch.object(sys, "platform", "linux"), \
+             patch("subprocess.check_output", return_value="/dev/video22\n"), \
+             patch("subprocess.run", side_effect=FileNotFoundError()) as remove, patch("sys.stderr") as errors:
+            with sc.output("Desk", "/dev/video9"):
+                pass
+            remove.assert_not_called()
+            with sc.output("Desk", None):
+                pass
+            remove.assert_called_once()
+            self.assertIn("/dev/video22", str(errors.write.call_args_list))
+
     def test_decode_to_virtual_sink(self):
         encoder = av.CodecContext.create("libx264", "w")
         encoder.width, encoder.height, encoder.pix_fmt = 320, 180, "yuv420p"

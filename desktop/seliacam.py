@@ -45,6 +45,16 @@ def label(reply):
     return name
 
 
+def remove_temporary(command, resource):
+    # A disconnected phone may already have released its forward. Warn only
+    # about the resource we allocated and preserve any original stream error.
+    try:
+        subprocess.run(command, timeout=5, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        print(f"SeliaCam could not confirm removal of {resource}. Check whether it is still active.",
+              file=sys.stderr)
+
+
 @contextlib.contextmanager
 def adb(serial):
     args = ["adb", "-s", serial] if serial else ["adb", "-d"]
@@ -55,7 +65,7 @@ def adb(serial):
     try:
         yield ("127.0.0.1", int(port))
     finally:
-        subprocess.run(args + ["forward", "--remove", "tcp:" + port], timeout=5, check=False)
+        remove_temporary(args + ["forward", "--remove", "tcp:" + port], "ADB forward tcp:" + port)
 
 
 def private(address):
@@ -227,7 +237,7 @@ def output(name, device):
         try:
             yield "v4l2loopback", path
         finally:
-            subprocess.run(["v4l2loopback-ctl", "delete", path], timeout=5, check=False)
+            remove_temporary(["v4l2loopback-ctl", "delete", path], "temporary camera " + path)
     else:
         raise ValueError("Use the native receiver on Windows")
 
