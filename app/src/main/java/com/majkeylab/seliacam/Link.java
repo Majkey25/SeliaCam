@@ -219,7 +219,8 @@ final class Link implements Closeable {
         for (Socket client : clients) release(client);
         clients.clear();
         deadlines.shutdownNow();
-        workers.shutdownNow();
+        // Closing the sockets ends I/O. Let the stream worker join the capture and audio threads.
+        workers.shutdown();
         LocalServerSocket server = usb;
         if (server != null) {
             try { Os.shutdown(server.getFileDescriptor(), OsConstants.SHUT_RDWR); } catch (Exception ignored) { }

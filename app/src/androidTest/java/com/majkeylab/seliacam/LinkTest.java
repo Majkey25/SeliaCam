@@ -15,6 +15,8 @@ import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
@@ -25,6 +27,8 @@ final class LinkTest implements Link.Handler {
     private final Context context;
     private final InetAddress local = InetAddress.getLoopbackAddress();
     private final AtomicInteger streams = new AtomicInteger();
+    private final CountDownLatch release = new CountDownLatch(1);
+    private final CountDownLatch stopped = new CountDownLatch(1);
     private final SSLContext client;
     private int port;
     private volatile boolean failed;
@@ -93,6 +97,8 @@ final class LinkTest implements Link.Handler {
                     expectClosed(excess, 1500);
                     store.edit().clear().apply();
                     wifi.close();
+                    release.countDown();
+                    check(stopped.await(2, TimeUnit.SECONDS) && !failed, "Stream cleanup interrupted");
                     expectClosed(waiting, 1500);
                     expectClosed(other, 1500);
                     expectClosed(video, 1500);
@@ -177,8 +183,18 @@ final class LinkTest implements Link.Handler {
         streams.incrementAndGet();
         ByteBuffer data = ByteBuffer.wrap(new byte[]{0, 0, 0, 1, 0x65, 1});
         new CaptureAvc().read(data, false, true, false).write(out, 42, 0);
-        if (in.read() == 1 && in.read() == 1) out.write(1);
-        in.read();
+        if (in.read() == 1 && in.read() == 1) {
+            out.write(1);
+            // Simulate CameraService waiting for capture workers to release their devices.
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) failed = true;
+            } catch (InterruptedException interrupted) {
+                failed = true;
+                Thread.currentThread().interrupt();
+            } finally {
+                stopped.countDown();
+            }
+        }
     }
 
     private static void check(boolean ok, String message) {
