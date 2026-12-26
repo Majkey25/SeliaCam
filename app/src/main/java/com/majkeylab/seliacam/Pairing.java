@@ -10,10 +10,12 @@ import android.net.NetworkCapabilities;
 import android.os.SystemClock;
 import android.security.KeyPairGeneratorSpec;
 import android.util.Base64;
+import java.io.IOException;
 import java.math.BigInteger;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
@@ -25,12 +27,12 @@ import java.util.Collections;
 import java.util.Locale;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
 import javax.security.auth.x500.X500Principal;
 
 /** Provision a pinned TLS connection over authorized ADB or an explicit one-time pairing. */
 final class Pairing {
-    private static final String ALIAS = "SeliaCam.WiFi";
+    static final String ALIAS = "SeliaCam.WiFi";
     final String token;
     final String pin;
     private final SSLContext tls;
@@ -70,9 +72,10 @@ final class Pairing {
         if (token == null) throw new IllegalStateException("Pairing storage unavailable");
     }
 
-    SSLServerSocket listen(InetAddress address) throws Exception {
-        SSLServerSocket socket = (SSLServerSocket) tls.getServerSocketFactory()
-                .createServerSocket(47562, 3, address);
+    SSLSocket wrap(Socket transport) throws IOException {
+        SSLSocket socket = (SSLSocket) tls.getSocketFactory().createSocket(transport,
+                transport.getInetAddress().getHostAddress(), transport.getPort(), true);
+        socket.setUseClientMode(false);
         socket.setEnabledProtocols(new String[]{"TLSv1.2"});
         return socket;
     }

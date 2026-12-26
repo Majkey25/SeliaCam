@@ -135,7 +135,7 @@ python tests\verify_apk_revision.py ..\SeliaCam.apk
 
 Stop if either check fails or the signing certificate differs from the expected release certificate. The Python 3 check compares the embedded Git revision with the current commit. It cannot prove that the packaged code came from that commit.
 
-To check the GPU on a connected Android test device, install the debug app and its test APK. The test passes synthetic color patches through the renderer. It checks orientation, selective yellow reduction, animated grain, stacked effects, strength and saved adjustments. It does not open the camera.
+To check the GPU and network connections on an Android test device, install the debug app and its test APK. Synthetic color patches test orientation, selective yellow reduction, animated grain, stacked effects, strength and saved adjustments. A TLS test on the device's loopback interface checks pairing, name queries, login deadlines, concurrent connections, a synthetic video packet and revocation. Neither test opens the camera or microphone.
 
 ```bat
 gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest

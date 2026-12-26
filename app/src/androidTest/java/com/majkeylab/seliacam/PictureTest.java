@@ -70,7 +70,9 @@ public final class PictureTest extends Instrumentation {
             renderer.look(new Look(prefs));
             near(render(renderer, sink)[0], 200, 190, 100);
             testFilm(prefs, renderer, sink, original);
-            result.putString("stream", "Picture tests passed. Yellow patch G-B: 90 -> " + warmth);
+            long login = new LinkTest(getTargetContext()).run();
+            result.putString("stream", "Picture tests passed. Yellow patch G-B: 90 -> " + warmth
+                    + ". Link tests passed. Login deadline: " + login + " ms.");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable t) {
             result.putString("stream", android.util.Log.getStackTraceString(t));

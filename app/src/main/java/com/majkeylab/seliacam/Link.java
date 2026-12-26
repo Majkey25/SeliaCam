@@ -11,10 +11,17 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import javax.net.ssl.SSLServerSocket;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLSocket;
 
 /** ADB connects directly to an abstract socket. Network mode binds only the selected interface. */
@@ -25,13 +32,21 @@ final class Link implements Closeable {
         void failed(boolean wifi);
     }
 
+    private static final int CLIENT_LIMIT = 3;
+    private static final int LOGIN_MS = 4000;
     private final Context context;
     private final boolean network, tether;
     private final Handler handler;
     private volatile boolean closed;
     private volatile LocalServerSocket usb;
-    private volatile SSLServerSocket wifi;
-    private volatile Closeable cable, radio;
+    private volatile Closeable cable;
+    private volatile ServerSocket wifi;
+    private final Set<Socket> clients = new HashSet<>();
+    private final ExecutorService workers = Executors.newFixedThreadPool(CLIENT_LIMIT,
+            task -> new Thread(task, "SeliaCam-client"));
+    private final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1,
+            task -> new Thread(task, "SeliaCam-deadline"));
+    private Socket streaming;
     private Pairing pairing;
     private InetAddress address;
 
@@ -40,6 +55,7 @@ final class Link implements Closeable {
         this.network = wireless || tether;
         this.tether = tether;
         this.handler = handler;
+        deadlines.setRemoveOnCancelPolicy(true);
     }
 
     String manualCode() {
@@ -60,13 +76,9 @@ final class Link implements Closeable {
         new Thread(() -> {
             try {
                 if (network) {
-                    address = tether ? Pairing.tetherAddress() : Pairing.address(context);
-                    if (address == null) throw new IOException("Network unavailable");
-                    pairing = new Pairing(context);
-                    if (closed) return;
-                    wifi = pairing.listen(address);
-                    new Thread(this::listenWifi, "SeliaCam-WiFi").start();
+                    startWifi(tether ? Pairing.tetherAddress() : Pairing.address(context), 47562);
                 }
+                if (closed) return;
                 usb = new LocalServerSocket("com.majkeylab.seliacam.v1");
                 if (closed) return;
                 handler.waiting(network ? address.getHostAddress() : "");
@@ -104,34 +116,75 @@ final class Link implements Closeable {
         }, "SeliaCam-USB").start();
     }
 
+    int startWifi(InetAddress ip, int port) throws Exception {
+        if (!network || ip == null) throw new IOException("Network unavailable");
+        Pairing credentials = new Pairing(context);
+        synchronized (this) {
+            if (closed || wifi != null) throw new IOException("Link unavailable");
+            address = ip;
+            pairing = credentials;
+            wifi = new ServerSocket(port, CLIENT_LIMIT, ip);
+            new Thread(this::listenWifi, "SeliaCam-WiFi").start();
+            return wifi.getLocalPort();
+        }
+    }
+
     private void listenWifi() {
         try {
             while (!closed) {
-                SSLSocket socket = (SSLSocket)wifi.accept();
-                radio = socket;
-                try (Socket ignored = socket) {
-                    if (closed) return;
-                    socket.setTcpNoDelay(true);
-                    socket.setSoTimeout(4000);
-                    socket.startHandshake();
-                    InputStream input = socket.getInputStream();
-                    DataOutputStream output = new DataOutputStream(socket.getOutputStream());
-                    if (!authenticate(input, output) || closed) continue;
-                    output.writeBytes(tether ? "TETHER\n" : "WIFI\n");
-                    handler.serve(socket, input, output);
-                } catch (Exception disconnected) {
-                    // A failed TLS handshake must not stop the listener.
-                } finally {
-                    radio = null;
-                }
+                Socket socket = wifi.accept();
+                dispatch(socket, SystemClock.elapsedRealtime() + LOGIN_MS);
             }
         } catch (IOException e) {
             if (!closed) handler.failed(true);
         }
     }
 
-    private boolean authenticate(InputStream input, DataOutputStream output) throws IOException {
-        long deadline = SystemClock.elapsedRealtime() + 4000L;
+    private synchronized void dispatch(Socket socket, long deadline) {
+        // Reserve capacity before queueing either work item. Keep the slot until the worker exits.
+        if (closed || clients.size() >= CLIENT_LIMIT) {
+            release(socket);
+            return;
+        }
+        clients.add(socket);
+        ScheduledFuture<?> timeout = deadlines.schedule(() -> expire(socket),
+                deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS);
+        workers.execute(() -> serveWifi(socket, deadline, timeout));
+    }
+
+    private synchronized void expire(Socket socket) {
+        // Close the underlying transport even if the TLS provider is waiting inside a handshake.
+        if (socket != streaming) release(socket);
+    }
+
+    private void serveWifi(Socket socket, long deadline, ScheduledFuture<?> timeout) {
+        try (Socket transport = socket; SSLSocket tls = pairing.wrap(transport)) {
+            transport.setTcpNoDelay(true);
+            tls.setSoTimeout(LOGIN_MS);
+            tls.startHandshake();
+            InputStream input = tls.getInputStream();
+            DataOutputStream output = new DataOutputStream(tls.getOutputStream());
+            if (!authenticate(input, output, deadline)) return;
+            synchronized (this) {
+                if (closed || streaming != null || socket.isClosed()
+                        || SystemClock.elapsedRealtime() >= deadline) return;
+                streaming = socket;
+                timeout.cancel(false);
+            }
+            output.writeBytes(tether ? "TETHER\n" : "WIFI\n");
+            handler.serve(socket, input, output);
+        } catch (Exception disconnected) {
+            // A failed handshake or disconnected peer only ends this session.
+        } finally {
+            timeout.cancel(false);
+            synchronized (this) {
+                if (streaming == socket) streaming = null;
+                clients.remove(socket);
+            }
+        }
+    }
+
+    private boolean authenticate(InputStream input, DataOutputStream output, long deadline) throws IOException {
         int first = input.read();
         if (first < 0) return false;
         // Both prefixes are outside the Base64 alphabet of persisted credentials.
@@ -145,13 +198,14 @@ final class Link implements Closeable {
             if (n <= 0 || SystemClock.elapsedRealtime() >= deadline) return false;
             used += n;
         }
+        if (closed) return false;
         if (!manual) {
             if (!MessageDigest.isEqual(auth, pairing.token.getBytes(StandardCharsets.US_ASCII))) return false;
             if (!query) return true;
             sendName(output);
             return false;
         }
-        if (!closed && pairing.redeem(auth)) sendPair(output);
+        if (pairing.redeem(auth)) sendPair(output);
         return false;
     }
 
@@ -159,15 +213,18 @@ final class Link implements Closeable {
         if (peer != null) try { peer.close(); } catch (IOException ignored) { }
     }
 
-    @Override public void close() {
+    @Override public synchronized void close() {
         closed = true;
+        release(wifi);
+        for (Socket client : clients) release(client);
+        clients.clear();
+        deadlines.shutdownNow();
+        workers.shutdownNow();
         LocalServerSocket server = usb;
         if (server != null) {
             try { Os.shutdown(server.getFileDescriptor(), OsConstants.SHUT_RDWR); } catch (Exception ignored) { }
             try { server.close(); } catch (IOException ignored) { }
         }
-        release(wifi);
         release(cable);
-        release(radio);
     }
 }
