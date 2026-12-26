@@ -124,7 +124,16 @@ To remove the Windows component, close camera clients and the tray helper, run `
 
 ## Build and test
 
-Use JDK 17, Android SDK 36 and the included Gradle wrapper. Build a debug APK with `gradlew.bat :app:assembleDebug` or run `./gradlew :app:assembleDebug` on Linux. For release builds, run `gradlew.bat :app:assembleRelease :app:lintRelease` and sign the unsigned APK with your own Android signing key.
+Use JDK 17, Android SDK 36 and the included Gradle wrapper. Build a debug APK with `gradlew.bat :app:assembleDebug` or run `./gradlew :app:assembleDebug` on Linux.
+
+Before publishing an Android release, commit the version changes and start from a clean checkout of the commit you will tag. Run `gradlew.bat :app:clean :app:assembleRelease :app:lintRelease` and sign the unsigned APK with your own Android signing key. Keep the final APK and signing outputs outside the checkout. Run both checks on the file you will upload.
+
+```bat
+apksigner verify --verbose --print-certs ..\SeliaCam.apk
+python tests\verify_apk_revision.py ..\SeliaCam.apk
+```
+
+Stop if either check fails or the signing certificate differs from the expected release certificate. The Python 3 check compares the embedded Git revision with the current commit. It cannot prove that the packaged code came from that commit.
 
 To check the GPU on a connected Android test device, install the debug app and its test APK. The test passes synthetic color patches through the renderer. It checks orientation, selective yellow reduction, animated grain, stacked effects, strength and saved adjustments. It does not open the camera.
 
