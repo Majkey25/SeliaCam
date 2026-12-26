@@ -3,8 +3,13 @@ package com.majkeylab.seliacam;
 import java.util.Locale;
 
 final class CameraLabel {
-    static final String DEFAULT = "SeliaCam";
+    static final String DEFAULT = "Lensvia";
     static final String KEY = "cameraLabel";
+
+    // Existing installs can store the old default explicitly.
+    static String display(String saved) {
+        return "SeliaCam".equals(saved) || !valid(saved) ? DEFAULT : saved;
+    }
 
     static String model(String manufacturer, String model) {
         String make = manufacturer == null ? "" : manufacturer.trim();

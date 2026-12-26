@@ -1,12 +1,12 @@
-# SeliaCam for Linux and macOS
+# Lensvia for Linux and macOS
 
-Use an Android phone running SeliaCam 1.1 or later. Set the lens, zoom, light, video quality, rotation, mirroring, microphone and preferred camera name on the phone. The computer needs a virtual camera driver and this receiver.
+Use an Android phone running Lensvia 1.1 or later. Set the lens, zoom, light, video quality, rotation, mirroring, microphone and preferred camera name on the phone. The computer needs a virtual camera driver and this receiver.
 
-**Starting the receiver requests video immediately.** The rear light defaults to on during capture. Closing the meeting alone does not stop this receiver. Press Ctrl+C in the terminal or tap **Stop** on the phone. To check the name alone, use `python seliacam.py --name-only`.
+**Starting the receiver requests video immediately.** The rear light defaults to on during capture. Closing the meeting alone does not stop this receiver. Press Ctrl+C in the terminal or tap **Stop** on the phone. To check the name alone, use `python lensvia.py --name-only`.
 
 ## Install the receiver
 
-Extract [the portable zip](https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam-Linux-macOS.zip) and open a terminal in the folder containing `seliacam.py`. Use Python 3.12 with pip and venv. For USB or wireless debugging, also install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and put `adb` on PATH.
+Extract [the portable zip](https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia-Linux-macOS.zip) and open a terminal in the folder containing `lensvia.py`. Use Python 3.12 with pip and venv. For USB or wireless debugging, also install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and put `adb` on PATH.
 
 ```sh
 python3.12 -m venv .venv
@@ -30,8 +30,8 @@ By default, the receiver asks `v4l2loopback-ctl` to create a device with the nam
 If creation is restricted, an administrator can create a persistent loopback for the current session. Use the actual path printed by the first command in place of `/dev/video10`.
 
 ```sh
-sudo v4l2loopback-ctl add -x 1 -n SeliaCam
-python seliacam.py --device /dev/video10
+sudo v4l2loopback-ctl add -x 1 -n Lensvia
+python lensvia.py --device /dev/video10
 ```
 
 An existing device keeps its own name. Only use a loopback you control. Run the receiver as your normal user.
@@ -42,17 +42,17 @@ On macOS 13 or later, install [OBS Studio 30 or later](https://obsproject.com/).
 
 ## Connect
 
-Open SeliaCam on Android, choose a connection and tap **Enable webcam**. Start the receiver using one option below. Wait for the virtual camera to appear before opening your video app. If a hardware setting causes Android to restart the stream, restart the receiver. A new session also picks up changes to the camera name.
+Open Lensvia on Android, choose a connection and tap **Enable webcam**. Start the receiver using one option below. Wait for the virtual camera to appear before opening your video app. If a hardware setting causes Android to restart the stream, restart the receiver. A new session also picks up changes to the camera name.
 
 | Connection | Steps |
 | --- | --- |
-| USB debugging | Choose **USB**. Connect one phone with a data cable, authorize your computer and run `python seliacam.py`. |
-| Wi-Fi with USB pairing | Choose **Wi-Fi**. With both devices on the same LAN, connect authorized USB and run `python seliacam.py`. Disconnect the cable when the stream is live. |
-| Wi-Fi without debugging | Choose **Wi-Fi** and **Pair without ADB**. Run `python seliacam.py --wifi 192.168.1.23` with the phone’s actual IP. Verify the displayed fingerprint against Android before entering the one-time PIN. |
+| USB debugging | Choose **USB**. Connect one phone with a data cable, authorize your computer and run `python lensvia.py`. |
+| Wi-Fi with USB pairing | Choose **Wi-Fi**. With both devices on the same LAN, connect authorized USB and run `python lensvia.py`. Disconnect the cable when the stream is live. |
+| Wi-Fi without debugging | Choose **Wi-Fi** and **Pair without ADB**. Run `python lensvia.py --wifi 192.168.1.23` with the phone’s actual IP. Verify the displayed fingerprint against Android before entering the one-time PIN. |
 | USB tethering | Enable tethering, choose **Tether** and follow the same PIN pairing steps, using the tether address. Tethering may share mobile data. |
-| Wireless debugging | For an existing authorized wireless ADB connection, choose **USB** on Android and run `python seliacam.py --serial SERIAL` with the exact transport from `adb devices`. |
+| Wireless debugging | For an existing authorized wireless ADB connection, choose **USB** on Android and run `python lensvia.py --serial SERIAL` with the exact transport from `adb devices`. |
 
-Use a terminal that can hide your PIN for manual pairing. If the terminal cannot hide what you type, SeliaCam stops before reading the PIN.
+Use a terminal that can hide your PIN for manual pairing. If the terminal cannot hide what you type, Lensvia stops before reading the PIN.
 
 Network pairing uses TLS with a pinned certificate. Allow TCP port 47562 between the two devices on a trusted local network. Credentials stay in memory for the session. Pair again on the next launch.
 

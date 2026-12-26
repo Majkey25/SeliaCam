@@ -23,7 +23,7 @@ final class NameSocket {
         try {
             LocalServerSocket socket = new LocalServerSocket("com.majkeylab.seliacam.name.v1");
             server = socket;
-            new Thread(() -> listen(socket, prefs), "SeliaCam-name").start();
+            new Thread(() -> listen(socket, prefs), "Lensvia-name").start();
         } catch (IOException unavailable) {
             // The original, authenticated name requests still work on the video endpoints.
         }
@@ -38,8 +38,7 @@ final class NameSocket {
     }
 
     static void send(SharedPreferences prefs, DataOutputStream out) throws IOException {
-        String name = prefs.getString(CameraLabel.KEY, CameraLabel.DEFAULT);
-        if (!CameraLabel.valid(name)) name = CameraLabel.DEFAULT;
+        String name = CameraLabel.display(prefs.getString(CameraLabel.KEY, null));
         out.writeBytes("NAME " + Base64.encodeToString(name.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) + "\n");
         out.flush();
     }

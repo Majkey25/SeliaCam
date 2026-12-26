@@ -324,7 +324,7 @@ internal static class Network
     public static void PairManually()
     {
         using (var dialog = new Form {
-            Text = "SeliaCam | Pair over Wi-Fi or USB tethering", ClientSize = new Size(430, 214),
+            Text = "Lensvia | Pair over Wi-Fi or USB tethering", ClientSize = new Size(430, 214),
             StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
             MinimizeBox = false, MaximizeBox = false, Font = SystemFonts.MessageBoxFont
         }) {
@@ -362,7 +362,7 @@ internal static class Network
                         Save(Line(tls), address, pin);
                     }));
                     if (!dialog.IsDisposed) {
-                        MessageBox.Show(dialog, "Paired. Select your camera in your video app.", "SeliaCam");
+                        MessageBox.Show(dialog, "Paired. Select your camera in your video app.", "Lensvia");
                         dialog.Close();
                     }
                 } catch (Exception) {

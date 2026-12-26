@@ -43,9 +43,9 @@ final class Link implements Closeable {
     private volatile ServerSocket wifi;
     private final Set<Socket> clients = new HashSet<>();
     private final ExecutorService workers = Executors.newFixedThreadPool(CLIENT_LIMIT,
-            task -> new Thread(task, "SeliaCam-client"));
+            task -> new Thread(task, "Lensvia-client"));
     private final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1,
-            task -> new Thread(task, "SeliaCam-deadline"));
+            task -> new Thread(task, "Lensvia-deadline"));
     private Socket streaming;
     private Pairing pairing;
     private InetAddress address;
@@ -113,7 +113,7 @@ final class Link implements Closeable {
             } finally {
                 close();
             }
-        }, "SeliaCam-USB").start();
+        }, "Lensvia-USB").start();
     }
 
     int startWifi(InetAddress ip, int port) throws Exception {
@@ -124,7 +124,7 @@ final class Link implements Closeable {
             address = ip;
             pairing = credentials;
             wifi = new ServerSocket(port, CLIENT_LIMIT, ip);
-            new Thread(this::listenWifi, "SeliaCam-WiFi").start();
+            new Thread(this::listenWifi, "Lensvia-WiFi").start();
             return wifi.getLocalPort();
         }
     }

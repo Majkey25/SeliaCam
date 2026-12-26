@@ -18,7 +18,7 @@ final class Microphone implements AutoCloseable {
     private static final int RATE = 48000;
     private static final int SAMPLES = RATE / 50; // 20 ms per packet
     private final Listener listener;
-    private final Thread worker = new Thread(this::record, "SeliaCam microphone");
+    private final Thread worker = new Thread(this::record, "Lensvia microphone");
     private volatile boolean closed;
     private AudioRecord active;
 

@@ -1,7 +1,7 @@
 <p align="center">
   <img src="docs/media/icon.png" width="72" alt="">
 </p>
-<h1 align="center">SeliaCam</h1>
+<h1 align="center">Lensvia</h1>
 <p align="center"><strong>Turn a spare Android phone into a webcam.</strong><br>
 Use a USB cable or local Wi-Fi. Adjust the picture from your phone.</p>
 
@@ -13,9 +13,9 @@ Use a USB cable or local Wi-Fi. Adjust the picture from your phone.</p>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam.apk"><strong>Android APK</strong></a> ·
-  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam-Windows-x64.zip"><strong>Windows x64</strong></a> ·
-  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam-Linux-macOS.zip"><strong>Linux &amp; macOS</strong></a> ·
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia.apk"><strong>Android APK</strong></a> ·
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia-Windows-x64.zip"><strong>Windows x64</strong></a> ·
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia-Linux-macOS.zip"><strong>Linux &amp; macOS</strong></a> ·
   <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SHA256SUMS.txt">Checksums</a>
 </p>
 
@@ -26,9 +26,11 @@ Use a USB cable or local Wi-Fi. Adjust the picture from your phone.</p>
   </picture>
 </p>
 
-**Synthetic demo** · [Watch the 10-second MP4](https://github.com/Majkey25/SeliaCam/releases/latest/download/SeliaCam-demo.mp4) · [View a still frame](docs/media/preview.png)
+**Synthetic demo** · [Watch the 10-second MP4](https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia-demo.mp4) · [View a still frame](docs/media/preview.png)
 
-The phone and monitor are illustrations. SeliaCam’s Windows decoder processed 300 generated H.264 frames of the lighthouse, including the mirrored sequence. No camera footage or microphone audio was used.
+The phone and monitor are illustrations. Lensvia’s Windows decoder processed 300 generated H.264 frames of the lighthouse, including the mirrored sequence. No camera footage or microphone audio was used.
+
+Lensvia was previously called SeliaCam. Install the update over your existing version. Camera names you chose and Wi-Fi pairings are kept. Windows keeps its original install directory and helper filenames for compatibility.
 
 ## Pick a receiver
 
@@ -36,7 +38,7 @@ Install the APK on an Android phone with Camera2 and a hardware H.264 encoder. T
 
 | Computer | Camera in your video app | When the phone camera is active |
 | --- | --- | --- |
-| [Windows x64](#windows-setup) | **SeliaCam** or your chosen name in a DirectShow app | While a camera client requests video, including a preview |
+| [Windows x64](#windows-setup) | **Lensvia** or your chosen name in a DirectShow app | While a camera client requests video, including a preview |
 | [Linux](desktop/README.md#linux) | A new named v4l2loopback device or an existing loopback | While the receiver runs |
 | [macOS](desktop/README.md#macos) | **OBS Virtual Camera** | While the receiver runs |
 
@@ -44,12 +46,12 @@ Video stays on the cable or local network. No account is needed. The microphone 
 
 ## Set up the phone
 
-1. Open SeliaCam and select **USB**, **Wi-Fi** or **Tether**. USB debugging is the default.
+1. Open Lensvia and select **USB**, **Wi-Fi** or **Tether**. USB debugging is the default.
 2. Tap **Rear** or **Front** to pick a lens. Choose **Best quality** for detail or **Highest FPS** for motion.
-3. In **Video settings → Camera name**, type a name such as *Studio Cam*, choose the Android model or restore **SeliaCam**. The app uses the manufacturer and model for the preset when available.
+3. In **Video settings → Camera name**, type a name such as *Studio Cam*, choose the Android model or restore **Lensvia**. The app uses the manufacturer and model for the preset when available.
 4. Tap **Enable webcam** and allow camera access. Follow the receiver instructions below. Tap **Stop** on the phone to end the connection.
 
-[![Illustrated SeliaCam screens showing live controls, video settings and the Android camera naming dialog](docs/media/android.png)](docs/media/android.png)
+[![Illustrated Lensvia screens showing live controls, video settings and the Android camera naming dialog](docs/media/android.png)](docs/media/android.png)
 
 ## Adjust the picture
 
@@ -65,22 +67,22 @@ Tap **Picture** below the camera controls. In **Presets**, choose **Modern** for
 
 Editing an effect or adjustment saves the whole combination in **Custom**. Try another preset and tap **Custom** to return. Editing another preset replaces that one saved combination. Tap a number to reset its control. **Clear effects** keeps your color and light adjustments.
 
-Changes apply to both the live preview and the outgoing video. Opening **Picture** alone leaves the camera off. If the phone cannot apply filters at the selected resolution, SeliaCam shows a warning and uses the original picture. Try 720p on older phones. The 1.2 desktop receivers work with these controls.
+Changes apply to both the live preview and the outgoing video. Opening **Picture** alone leaves the camera off. If the phone cannot apply filters at the selected resolution, Lensvia shows a warning and uses the original picture. Try 720p on older phones. The 1.2 desktop receivers work with these controls.
 
 ## Windows setup
 
 1. For USB, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) first. Put ADB on PATH or use the standard Android SDK location. Enable USB debugging, connect a data cable and authorize only a computer you trust. Use one connected USB phone with the standard ADB shell.
 2. Extract the Windows zip and run `Install.cmd` as your usual user. This registers a DirectShow camera and audio source for your account. If you installed ADB later, rerun `Install.cmd` so it finds ADB and restart name sync. Close active calls and the tray receiver before upgrading. The Windows binaries are not Authenticode signed.
-3. Optionally run `AutoName.cmd` and press **L** to sync the camera name at login or **S** to start syncing now. Open SeliaCam on the phone and save a name. The Windows list updates within a few seconds. Press **O** in the same script to turn off automatic sync and remove the login entry.
-4. Choose **SeliaCam** or the saved name in your video app. The first picture can take a few seconds. Mount the phone horizontally or use the rotation control.
+3. Optionally run `AutoName.cmd` and press **L** to sync the camera name at login or **S** to start syncing now. Open Lensvia on the phone and save a name. The Windows list updates within a few seconds. Press **O** in the same script to turn off automatic sync and remove the login entry.
+4. Choose **Lensvia** or the saved name in your video app. The first picture can take a few seconds. Mount the phone horizontally or use the rotation control.
 
 ### Choose the camera in Windows
 
-Windows 11 has [settings for individual cameras](https://support.microsoft.com/en-au/windows/hardware/camera/manage-cameras-with-camera-settings-in-windows-11). It has [no single default camera selector for all apps](https://learn.microsoft.com/en-us/answers/questions/4001151/how-to-change-camera). SeliaCam registers a per-user DirectShow source. It can appear in compatible 64-bit apps even when **Settings → Bluetooth & devices → Cameras** does not list it.
+Windows 11 has [settings for individual cameras](https://support.microsoft.com/en-au/windows/hardware/camera/manage-cameras-with-camera-settings-in-windows-11). It has [no single default camera selector for all apps](https://learn.microsoft.com/en-us/answers/questions/4001151/how-to-change-camera). Lensvia registers a per-user DirectShow source. It can appear in compatible 64-bit apps even when **Settings → Bluetooth & devices → Cameras** does not list it.
 
-In Brave, open `brave://settings/content/camera` and select the name saved on Android. A meeting site can remember a separate choice. If an app still shows the previous name, fully quit and reopen it, then select the camera again. The audio source stays **SeliaCam Audio**.
+In Brave, open `brave://settings/content/camera` and select the name saved on Android. A meeting site can remember a separate choice. If an app still shows the previous name, fully quit and reopen it, then select the camera again. The audio source stays **Lensvia Audio**.
 
-Automatic sync uses a separate USB connection that reads only the name. It needs one authorized USB phone with SeliaCam 1.2 open or the webcam enabled. It can start the configured ADB server once at launch. It never requests video or sound. While the tray receiver is running, it chooses the name from its own connection and automatic USB updates pause. The optional login entry applies to your Windows account only. The installer preserves this choice on upgrade.
+Automatic sync uses a separate USB connection that reads only the name. It needs one authorized USB phone with Lensvia open or the webcam enabled. It can start the configured ADB server once at launch. It never requests video or sound. While the tray receiver is running, it chooses the name from its own connection and automatic USB updates pause. The optional login entry applies to your Windows account only. The installer preserves this choice on upgrade.
 
 For a one-time update, run `SyncName.cmd` or choose **Sync camera name** in the tray. With version 1.1 phones or paired network connections, enable the webcam on Android and end any active call first. The receiver also reads the name when you connect for video.
 
@@ -93,7 +95,7 @@ The Windows helper normally launches with the video source and exits after a few
 | Wi-Fi, paired over USB | Put both devices on the same local network. Select **Wi-Fi** and enable the webcam. With USB debugging connected, open the PC camera once. The receiver gets pairing information over the cable. The video travels over Wi-Fi. You can now unplug. |
 | Wi-Fi without debugging | Choose **Wi-Fi** and enable the webcam. Tap **Pair without ADB**. Open the Windows helper manually and choose **Pair manually** from its tray menu. Enter the phone address and PIN. Compare the fingerprint on both screens before confirming. Then open the PC camera. |
 | USB without debugging | Enable USB tethering in Android first. Choose **Tether** and follow the manual pairing steps above. This creates a network over USB and can also share the phone's mobile data. Availability depends on the device and carrier. |
-| Wireless debugging | For an existing authorized wireless ADB connection, select **USB** on the phone, launch the helper manually and check **Use connected wireless ADB** in its tray menu. Open the PC camera. SeliaCam does not enable network debugging. |
+| Wireless debugging | For an existing authorized wireless ADB connection, select **USB** on the phone, launch the helper manually and check **Use connected wireless ADB** in its tray menu. Open the PC camera. Lensvia does not enable network debugging. |
 
 Network pairing needs a private IPv4 address and TCP port 47562 reachable from the PC. Guest networks may isolate devices. Pair again if the address changes. The PC remembers one phone. Use **Forget paired computers** on Android to invalidate network access. The USB method trusts the phone's existing ADB authorizations separately.
 
@@ -103,8 +105,8 @@ Network pairing needs a private IPv4 address and TCP port 47562 reachable from t
 - The camera API can expose fewer lenses than the manufacturer's camera app. Some IDs are virtual combinations of sensors. Zoom, exposure compensation, focus lock, white balance lock and stabilization depend on hardware support.
 - For a detailed picture over USB, try **1080p**, **30 fps** and **16 Mb/s**. Choose 720p at 6 Mb/s on older phones. The nearest supported encoder size may be used. Rotation and mirror apply to the transmitted image.
 - While waiting, the phone shows the requested settings. After the first second of video it shows the encoded resolution, frame rate and measured video bitrate. These numbers describe the outgoing stream. A meeting app can request a smaller image or compress it again.
-- On a congested link SeliaCam can temporarily lower the encoder bitrate and gradually recover up to the configured target. This leaves your saved settings intact. Changing the bitrate during a call works in place on compatible encoders. Other encoders may need to reconnect.
-- Turn on **Mic** only if you want to send audio. Select **SeliaCam Audio** in a DirectShow client while the video camera is running. It supplies mono PCM at 48 kHz. Audio-only capture stays silent. Windows apps that require a system microphone or WASAPI need a separate microphone.
+- On a congested link Lensvia can temporarily lower the encoder bitrate and gradually recover up to the configured target. This leaves your saved settings intact. Changing the bitrate during a call works in place on compatible encoders. Other encoders may need to reconnect.
+- Turn on **Mic** only if you want to send audio. Select **Lensvia Audio** in a DirectShow client while the video camera is running. It supplies mono PCM at 48 kHz. Audio-only capture stays silent. Windows apps that require a system microphone or WASAPI need a separate microphone.
 - The foreground notification lets you stop the webcam while using other apps. Disabling the preview saves display work. Android or a vendor power manager can still stop background applications. Other apps may require exclusive use of the camera.
 - Choose a theme in **Video settings → Appearance**. The app includes English and Czech.
 
@@ -112,7 +114,7 @@ Network pairing needs a private IPv4 address and TCP port 47562 reachable from t
 
 The Android app processes Camera2 frames with OpenGL ES on the phone and draws them to a MediaCodec input surface and the optional preview. It sends H.264 access units directly to the receiver. USB debugging uses an ADB connection to a local abstract socket restricted to the shell user. This mode opens no LAN listener. Network modes use TLS 1.2 with certificate pinning and a random client credential. The manual pairing PIN expires after two minutes or five attempts. Windows stores the credential with DPAPI for the current user.
 
-Windows Media Foundation decodes the video to a shared NV12 buffer. An in-process DirectShow filter publishes YUY2 to each viewer. A separate bounded ring buffer carries optional PCM audio. Local applications in the same Windows account are within the trust boundary. SeliaCam has no cloud service, analytics or recording feature. A client preview counts as camera use.
+Windows Media Foundation decodes the video to a shared NV12 buffer. An in-process DirectShow filter publishes YUY2 to each viewer. A separate bounded ring buffer carries optional PCM audio. Local applications in the same Windows account are within the trust boundary. Lensvia has no cloud service, analytics or recording feature. A client preview counts as camera use.
 
 Windows offers 1080p first when the client has no size preference. Clients can still pick 720p or 360p. For best detail match the phone and client resolutions. At native resolution the filter preserves luma and interpolates color between neighboring NV12 rows. It averages brightness and color when reducing between the three standard sizes. When enlarging the image it reuses scaled rows and rounds only at the final output. If the previous frame would repeat, it can wait up to 12 ms for the decoder within the current frame interval. It keeps only the latest image.
 
@@ -129,8 +131,8 @@ Use JDK 17, Android SDK 36 and the included Gradle wrapper. Build a debug APK wi
 Before publishing an Android release, commit the version changes and start from a clean checkout of the commit you will tag. Run `gradlew.bat :app:clean :app:assembleRelease :app:lintRelease` and sign the unsigned APK with your own Android signing key. Keep the final APK and signing outputs outside the checkout. Run both checks on the file you will upload.
 
 ```bat
-apksigner verify --verbose --print-certs ..\SeliaCam.apk
-python tests\verify_apk_revision.py ..\SeliaCam.apk
+apksigner verify --verbose --print-certs ..\Lensvia.apk
+python tests\verify_apk_revision.py ..\Lensvia.apk
 ```
 
 Stop if either check fails or the signing certificate differs from the expected release certificate. The Python 3 check compares the embedded Git revision with the current commit. It cannot prove that the packaged code came from that commit.
@@ -158,4 +160,4 @@ The first release was tested with a Huawei YAL-L21 on Android 10 and Windows 11 
 
 ## License
 
-SeliaCam source is under the [MIT license](LICENSE). The Gradle wrapper is distributed under [Apache 2.0](https://github.com/gradle/gradle/blob/v8.13.0/LICENSE). Android SDK Platform-Tools are not bundled.
+Lensvia source is under the [MIT license](LICENSE). The Gradle wrapper is distributed under [Apache 2.0](https://github.com/gradle/gradle/blob/v8.13.0/LICENSE). Android SDK Platform-Tools are not bundled.

@@ -45,7 +45,7 @@ public final class CameraService extends Service {
                 new Intent(this, CameraService.class).setAction("stop"), flags);
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-        return builder.setSmallIcon(R.drawable.ic_camera).setContentTitle("SeliaCam")
+        return builder.setSmallIcon(R.drawable.ic_camera).setContentTitle(getString(R.string.app_name))
                 .setContentText(getString(state)).setContentIntent(open).setOngoing(true)
                 .setOnlyAlertOnce(true).addAction(R.drawable.ic_stop, getString(R.string.stop), stop).build();
     }
@@ -142,7 +142,7 @@ public final class CameraService extends Service {
         if (owner != link) return;
         peer = socket;
         PowerManager.WakeLock wake = ((PowerManager)getSystemService(POWER_SERVICE))
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SeliaCam:stream");
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lensvia:stream");
         AtomicBoolean failed = new AtomicBoolean();
         Microphone mic = null;
         // A 20 ms PCM packet fits here. Larger, already assembled video packets

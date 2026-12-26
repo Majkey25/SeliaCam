@@ -10,7 +10,7 @@ from unittest.mock import call, patch, MagicMock
 
 import av
 import numpy as np
-import seliacam as sc
+import lensvia as sc
 
 
 class ReceiverTest(unittest.TestCase):

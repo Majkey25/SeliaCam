@@ -193,7 +193,7 @@ public final class MainActivity extends Activity {
         scroll.addView(page, new FrameLayout.LayoutParams(dp(width), WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
         LinearLayout header = row(48, 0);
         boolean home = screen == Screen.HOME;
-        TextView title = text(home ? "SeliaCam" : getString(screen == Screen.PICTURE
+        TextView title = text(home ? getString(R.string.app_name) : getString(screen == Screen.PICTURE
                 ? R.string.picture : R.string.settings), 22, foreground);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         if (home) {
@@ -743,7 +743,7 @@ public final class MainActivity extends Activity {
         EditText name = new EditText(this);
         name.setSingleLine(true);
         name.setHint(R.string.camera_label);
-        name.setText(prefs.getString(CameraLabel.KEY, CameraLabel.DEFAULT));
+        name.setText(CameraLabel.display(prefs.getString(CameraLabel.KEY, null)));
         name.selectAll();
         form.addView(name);
         for (String value : new LinkedHashSet<>(Arrays.asList(model, CameraLabel.DEFAULT))) {
@@ -775,7 +775,7 @@ public final class MainActivity extends Activity {
 
     private void settings() {
         TextView label = button(getString(R.string.camera_label) + "    " +
-                prefs.getString(CameraLabel.KEY, CameraLabel.DEFAULT), R.drawable.ic_camera, this::chooseName);
+                CameraLabel.display(prefs.getString(CameraLabel.KEY, null)), R.drawable.ic_camera, this::chooseName);
         label.setGravity(Gravity.CENTER_VERTICAL);
         label.setSingleLine(true);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);

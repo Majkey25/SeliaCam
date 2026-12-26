@@ -1,4 +1,4 @@
-// SeliaCam DirectShow video and audio sources for the current Windows user.
+// Lensvia DirectShow video and audio sources for the current Windows user.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -39,11 +39,11 @@ struct Device {
 };
 const Device videoDevice{
     {0x3683c252, 0x916c, 0x49b8, {0xbf,0x53,0x83,0xfb,0xa0,0x67,0x48,0xb4}},
-    L"SeliaCam", CLSID_VideoInputDeviceCategory, modes, _countof(modes)
+    L"Lensvia", CLSID_VideoInputDeviceCategory, modes, _countof(modes)
 };
 const Device audioDevice{
     {0x49dcd8c2, 0xa39c, 0x47d7, {0x86,0x02,0xf3,0x0b,0x5f,0x5a,0x6a,0x93}},
-    L"SeliaCam Audio", CLSID_AudioInputDeviceCategory, &pcm, 1
+    L"Lensvia Audio", CLSID_AudioInputDeviceCategory, &pcm, 1
 };
 
 template<class First, class... Other>
@@ -685,7 +685,8 @@ LSTATUS registration(const Device& device, LPCWSTR file) {
     DWORD bytes = sizeof(current);
     if (!error && (device.id != videoDevice.id ||
         RegGetValueW(HKEY_CURRENT_USER, instance, L"FriendlyName", RRF_RT_REG_SZ,
-                     nullptr, current, &bytes) != ERROR_SUCCESS || !*current))
+                     nullptr, current, &bytes) != ERROR_SUCCESS || !*current ||
+        wcscmp(current, L"SeliaCam") == 0))
         error = setText(instance, L"FriendlyName", device.name);
     return error;
 }

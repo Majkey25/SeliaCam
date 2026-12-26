@@ -131,7 +131,7 @@ final class Renderer implements AutoCloseable {
             }
             """;
 
-    private final HandlerThread thread = new HandlerThread("SeliaCam render");
+    private final HandlerThread thread = new HandlerThread("Lensvia render");
     private final Handler handler;
     private final Listener listener;
     private final Size size;

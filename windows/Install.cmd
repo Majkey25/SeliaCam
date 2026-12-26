@@ -23,9 +23,9 @@ powershell.exe -NoProfile -NonInteractive -Command ^
 powershell.exe -NoProfile -NonInteractive -Command "$adb = Get-Command adb.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source; if (!$adb) { $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe' }; if (Test-Path -LiteralPath $adb) { [IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA 'SeliaCam\adb.path'),$adb) } else { Write-Warning 'Install Android SDK Platform-Tools for USB and initial Wi-Fi pairing.' }"
 "%SystemRoot%\System32\regsvr32.exe" /s "%dest%\SeliaCam.dll" || goto failed
 reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "SeliaCam USB name" >nul 2>nul && start "" "%dest%\SeliaCam.exe" --watch-name
-echo SeliaCam registered. Run AutoName.cmd for automatic USB name sync or SyncName.cmd for one update.
+echo Lensvia registered. Run AutoName.cmd for automatic USB name sync or SyncName.cmd for one update.
 echo Restart your camera app to refresh its camera list.
 exit /b 0
 :failed
-echo Could not install SeliaCam. Close programs using the camera and try again.
+echo Could not install Lensvia. Close programs using the camera and try again.
 exit /b 1

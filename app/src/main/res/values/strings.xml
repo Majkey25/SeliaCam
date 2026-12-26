@@ -1,4 +1,5 @@
 <resources>
+    <string name="app_name" translatable="false">Lensvia</string>
     <string name="presets">Presets</string>
     <string name="effects">Effects</string>
     <string name="adjust">Adjust</string>

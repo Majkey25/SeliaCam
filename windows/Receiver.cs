@@ -8,6 +8,9 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyTitle("Lensvia")]
+[assembly: System.Reflection.AssemblyProduct("Lensvia")]
+
 internal static class Receiver
 {
     [DllImport("SeliaDecode.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -145,8 +148,8 @@ internal static class Receiver
     {
         MessageBox.Show(success
             ? "Camera name updated. Reopen your video app to refresh its camera list."
-            : "Open SeliaCam 1.2 on your USB phone, or enable the webcam on an older or paired phone. Check the connection and try again.",
-            "SeliaCam");
+            : "Open Lensvia on your USB phone, or enable the webcam on an older or paired phone. Check the connection and try again.",
+            "Lensvia");
     }
 
     [STAThread]
@@ -169,8 +172,8 @@ internal static class Receiver
             using (var icon = new NotifyIcon())
             using (var timer = new System.Windows.Forms.Timer()) {
                 icon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-                icon.Text = "SeliaCam";
-                menu.Items.Add("SeliaCam").Enabled = false;
+                icon.Text = "Lensvia";
+                menu.Items.Add("Lensvia").Enabled = false;
                 menu.Items.Add("Sync camera name", null, async (s, e) => {
                     if (usingMenu) return;
                     usingMenu = true;
@@ -203,7 +206,7 @@ internal static class Receiver
                 timer.Interval = 250;
                 timer.Tick += (s, e) => {
                     if (Quit.WaitOne(0)) Application.ExitThread();
-                    else icon.Text = menu.Items[0].Text = "SeliaCam | " + status;
+                    else icon.Text = menu.Items[0].Text = "Lensvia | " + status;
                 };
                 timer.Start();
                 Application.Run();

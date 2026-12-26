@@ -44,7 +44,7 @@ final class Capture implements AutoCloseable {
 
     private final CameraManager manager;
     private final Listener listener;
-    private final HandlerThread worker = new HandlerThread("SeliaCam capture");
+    private final HandlerThread worker = new HandlerThread("Lensvia capture");
     private CaptureAvc avc;
     private Handler handler;
     private volatile boolean closed;
