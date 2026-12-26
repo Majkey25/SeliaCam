@@ -136,9 +136,16 @@ public final class MainActivity extends Activity {
     }
 
     private void centerIcon(TextView t) {
-        int content = dp(28) + (int)Math.ceil(t.getPaint().measureText(t.getText().toString()));
+        int content = t.getCompoundDrawables()[0].getBounds().width() + t.getCompoundDrawablePadding()
+                + (int)Math.ceil(t.getPaint().measureText(t.getText().toString()));
         int pad = Math.max(dp(2), (t.getWidth() - content) / 2);
         t.setPadding(pad,dp(4),pad,dp(4));
+    }
+    private TextView centeredButton(String title, int icon, Runnable click) {
+        TextView t = button(title, icon, click);
+        // TextView centers the text separately from its leading drawable.
+        t.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob) -> centerIcon(t));
+        return t;
     }
     private TextView button(String title, int icon, Runnable click) {
         TextView t = text(title, 14, foreground);
@@ -228,12 +235,11 @@ public final class MainActivity extends Activity {
         int[] icons = {R.drawable.ic_usb, R.drawable.ic_wifi, R.drawable.ic_tether};
         for (int i = 0; i < names.length; i++) {
             int value = i;
-            TextView t = button(names[i], icons[i], () -> {
+            TextView t = centeredButton(names[i], icons[i], () -> {
                 if (value != mode) { put("mode", value); show(); }
             });
             if (mode == i) style(t, icons[i], accent, selected, false);
             else style(t, icons[i], muted, panelColor, false);
-            t.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob) -> centerIcon(t));
             t.setSelected(mode == i);
             cell(modes, t);
         }
@@ -284,13 +290,12 @@ public final class MainActivity extends Activity {
         if (screen == Screen.PICTURE) new PictureControls(header);
         else cameraControls();
 
-        action = button("", R.drawable.ic_play, this::toggle);
+        action = centeredButton("", R.drawable.ic_play, this::toggle);
         action.setTextSize(17);
-        action.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob) -> centerIcon((TextView)v));
         helper = text("", 13, muted);
         helper.setLineSpacing(dp(2), 1);
         add(helper, WRAP_CONTENT, 13);
-        pair = button(getString(R.string.pair_now), R.drawable.ic_lock, this::pair);
+        pair = centeredButton(getString(R.string.pair_now), R.drawable.ic_lock, this::pair);
         add(pair, 48, 10);
     }
 
@@ -742,7 +747,7 @@ public final class MainActivity extends Activity {
         name.selectAll();
         form.addView(name);
         for (String value : new LinkedHashSet<>(Arrays.asList(model, CameraLabel.DEFAULT))) {
-            TextView preset = button(value, R.drawable.ic_camera, () -> {
+            TextView preset = centeredButton(value, R.drawable.ic_camera, () -> {
                 name.setText(value);
                 name.selectAll();
             });
@@ -804,12 +809,12 @@ public final class MainActivity extends Activity {
         option(R.string.preview,R.drawable.ic_eye,"preview",true);
         option(R.string.power,R.drawable.ic_screen,"power",false);
         add(text(getString(R.string.privacy),14,muted),WRAP_CONTENT,18);
-        add(button(getString(R.string.pair),R.drawable.ic_lock,() -> {
+        add(centeredButton(getString(R.string.pair),R.drawable.ic_lock,() -> {
             getSharedPreferences("pairing",0).edit().clear().apply();
             changed("reset");
             toast(R.string.close);
         }),50,16);
-        add(button(getString(R.string.reset),R.drawable.ic_rotate,() -> {
+        add(centeredButton(getString(R.string.reset),R.drawable.ic_rotate,() -> {
             prefs.edit().clear().apply();
             loadCameras();
             changed("reset");
