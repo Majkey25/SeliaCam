@@ -4,8 +4,9 @@ import contextlib
 import socket
 import sys
 import unittest
+import warnings
 from types import SimpleNamespace
-from unittest.mock import patch, MagicMock
+from unittest.mock import call, patch, MagicMock
 
 import av
 import numpy as np
@@ -60,6 +61,61 @@ class ReceiverTest(unittest.TestCase):
             sc.pairing(response, address, pin[::-1])
         with self.assertRaises(ValueError):
             sc.private("127.0.0.1")
+
+    def test_manual_pairing_requires_hidden_input(self):
+        ip = "192.168.10.2"
+        pin = bytes(range(32))
+        fallback = MagicMock(side_effect=AssertionError("Attempted to read a visible PIN"))
+
+        def prompt(_):
+            warnings.warn("Cannot hide input", sc.getpass.GetPassWarning)
+            return fallback()
+
+        with patch.object(sc, "tls", return_value=contextlib.nullcontext((None, pin))) as tls, \
+             patch("builtins.input", return_value="y"), patch("builtins.print"), \
+             patch.object(sc.getpass, "getpass", side_effect=prompt), \
+             self.assertRaisesRegex(RuntimeError, "hidden input"):
+            sc.manual(ip)
+        fallback.assert_not_called()
+        tls.assert_called_once_with(ip, None)
+
+    def test_manual_pairing_sends_pin_on_confirmed_connection(self):
+        ip = "192.168.10.2"
+        pin = bytes(range(32))
+        token = base64.b64encode(pin[::-1])
+        reply = b"PAIR " + ip.encode() + b" " + base64.b64encode(pin) + b" " + token
+        sock = MagicMock()
+        with patch.object(sc, "tls", side_effect=[contextlib.nullcontext((None, pin)),
+                                                  contextlib.nullcontext((sock, pin))]) as tls, \
+             patch("builtins.input", return_value="y"), patch("builtins.print"), \
+             patch.object(sc.getpass, "getpass", return_value="01234567"), \
+             patch.object(sc, "line", return_value=reply):
+            self.assertEqual(sc.manual(ip), (ip, pin, token))
+        self.assertEqual(tls.call_args_list, [call(ip, None), call(ip, pin)])
+        sock.sendall.assert_called_once_with(b"!01234567")
+
+    def test_manual_pairing_stops_on_certificate_change(self):
+        first, second = MagicMock(), MagicMock()
+        first.getpeercert.return_value = b"first test certificate"
+        second.getpeercert.return_value = b"different test certificate"
+        with patch.object(sc.socket, "create_connection"), patch.object(sc.ssl, "SSLContext") as context, \
+             patch("builtins.input", return_value="y"), patch("builtins.print"), \
+             patch.object(sc.getpass, "getpass", return_value="01234567"):
+            context.return_value.wrap_socket.side_effect = [
+                contextlib.nullcontext(first), contextlib.nullcontext(second)]
+            with self.assertRaisesRegex(ValueError, "certificate changed"):
+                sc.manual("192.168.10.2")
+        first.sendall.assert_not_called()
+        second.sendall.assert_not_called()
+
+    def test_manual_pairing_cancelled_before_pin(self):
+        ip = "192.168.10.2"
+        with patch.object(sc, "tls", return_value=contextlib.nullcontext((None, bytes(32)))) as tls, \
+             patch("builtins.input", return_value=""), patch("builtins.print"), \
+             patch.object(sc.getpass, "getpass") as prompt, self.assertRaisesRegex(ValueError, "Cancelled"):
+            sc.manual(ip)
+        prompt.assert_not_called()
+        tls.assert_called_once_with(ip, None)
 
     def test_orientation(self):
         raw = np.zeros((36, 64, 3), dtype=np.uint8)
