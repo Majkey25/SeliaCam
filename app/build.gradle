@@ -7,8 +7,8 @@ android {
         applicationId 'com.majkeylab.seliacam'
         minSdk 21
         targetSdk 36
-        versionCode 7
-        versionName '1.6.0'
+        versionCode 8
+        versionName '1.6.1'
         testInstrumentationRunner 'com.majkeylab.seliacam.PictureTest'
     }
     buildTypes {
