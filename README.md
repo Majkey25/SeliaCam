@@ -141,6 +141,8 @@ Run `tests\verify.cmd` to rebuild Windows components and check USB name requests
 
 The [portable receiver tests](https://github.com/Majkey25/SeliaCam/actions/workflows/receiver.yml) run on Ubuntu and macOS with a synthetic H.264 source and simulated virtual camera. They check decoding, orientation, stalled reads, packet limits, pairing, name parsing and cleanup. Native OBS and v4l2loopback output still need hardware testing.
 
+When updating Gradle, verify the distribution and wrapper JAR against the [Gradle checksums](https://gradle.org/release-checksums/). Update `distributionSha256Sum` with the distribution URL. For receiver CI, keep the full action commit IDs and release comments together. Update [.github/receiver-requirements.txt](.github/receiver-requirements.txt) with the PyPI SHA-256 values for the supported Python 3.12 wheels when changing test dependencies. The installer uses the wider ranges in [desktop/requirements.txt](desktop/requirements.txt).
+
 For 1.2, we switched between **SeliaCam** and **HUAWEI YAL-L21** on a Huawei running Android 10 with the camera off. Windows 11 reported both changes in the DirectShow device list without a manual sync.
 
 The first release was tested with a Huawei YAL-L21 on Android 10 and Windows 11 x64. Live checks covered USB video and sound in FFmpeg, USB video in Chromium, TLS Wi-Fi video, background capture, and rear torch state while streaming. USB tethering, wireless ADB and Android 5 hardware still need real-device testing.
