@@ -44,18 +44,30 @@ internal static class Receiver
 
     internal static bool Demand()
     {
+        long last = 0;
+        return Demand(ref last);
+    }
+
+    static bool Demand(ref long last)
+    {
         if (Quit.WaitOne(0)) return false;
-        try { if (!gate.WaitOne(150)) return false; }
-        catch (AbandonedMutexException) { }
-        try {
-            long age = GetTickCount64() - shared.ReadInt64(0);
-            return age >= 0 && age < 700 && !Quit.WaitOne(0);
-        } finally { gate.ReleaseMutex(); }
+        bool acquired;
+        try { acquired = gate.WaitOne(150); }
+        catch (AbandonedMutexException) { acquired = true; }
+        if (acquired) {
+            try { last = shared.ReadInt64(0); }
+            finally { gate.ReleaseMutex(); }
+        }
+        // Only a running stream may reuse a previous observation during contention.
+        // A busy mutex never extends the original viewer deadline.
+        long age = GetTickCount64() - last;
+        return last > 0 && age >= 0 && age < 700 && !Quit.WaitOne(0);
     }
 
     internal static void StreamVideo(Stream stream, string mode)
     {
-        if (!Demand()) return;
+        long demand = 0;
+        if (!Demand(ref demand)) return;
         status = "Opening " + mode;
         Audio audio = null;
         IntPtr decoder = decoderOpen();
@@ -66,7 +78,7 @@ internal static class Receiver
         var heartbeat = new Thread(() => {
             try {
                 do {
-                    if (!Demand() || GetTickCount64() >= Interlocked.Read(ref deadline)) break;
+                    if (!Demand(ref demand) || GetTickCount64() >= Interlocked.Read(ref deadline)) break;
                     stream.WriteByte(1);
                 } while (!done.WaitOne(250));
             } catch (Exception) { /* The other end closed the connection. */ }

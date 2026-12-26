@@ -346,13 +346,10 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
         std::optional<AudioReader> audio;
         if (mode.audio) audio.emplace();
         else if (!video) video.emplace();
-        LARGE_INTEGER freq, zero;
-        QueryPerformanceFrequency(&freq);
-        QueryPerformanceCounter(&zero);
+        using namespace std::chrono;
+        auto zero = steady_clock::now();
         auto elapsed = [&]() {
-            LARGE_INTEGER now;
-            QueryPerformanceCounter(&now);
-            return (now.QuadPart - zero.QuadPart) * 10'000'000 / freq.QuadPart;
+            return duration_cast<nanoseconds>(steady_clock::now() - zero).count() / 100;
         };
         HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr,
             CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -372,10 +369,12 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
                     DWORD grace = DWORD(std::clamp<REFERENCE_TIME>(spare / 10'000, 0, 12));
                     if (video->read(data, mode.video, grace, timer)) startReceiver();
                 }
-                REFERENCE_TIME start = offset + due, end = start + mode.period;
+                auto slot = sampleTime(due, elapsed(), mode.period, mode.audio);
+                REFERENCE_TIME start = offset + slot, end = start + mode.period;
                 sample->SetActualDataLength(mode.bytes());
                 sample->SetTime(&start, &end);
-                sample->SetDiscontinuity(first);
+                sample->SetDiscontinuity(first || slot != due);
+                due = slot;
                 sample->SetPreroll(FALSE);
                 sample->SetSyncPoint(TRUE);
                 if (WaitForSingleObject(stopEvent, 0) != WAIT_TIMEOUT ||
@@ -386,7 +385,8 @@ class Camera final : public Object<IBaseFilter, IAMFilterMiscFlags> {
             // Drop missed slots instead of queuing stale video. Avoid changing
             // the host application's global timer resolution.
             auto now = elapsed();
-            due = std::max(due + mode.period, now);
+            due += mode.period;
+            if (!mode.audio || hr != S_OK) due = std::max(due, now);
             LARGE_INTEGER delay;
             delay.QuadPart = now - due;
             if (delay.QuadPart < 0) {

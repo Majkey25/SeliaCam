@@ -182,7 +182,7 @@ final class LinkTest implements Link.Handler {
     @Override public void serve(Closeable peer, InputStream in, DataOutputStream out) throws IOException {
         streams.incrementAndGet();
         ByteBuffer data = ByteBuffer.wrap(new byte[]{0, 0, 0, 1, 0x65, 1});
-        new CaptureAvc().read(data, false, true, false).write(out, 42, 0);
+        check(new CaptureAvc().read(data, false, true, false).send(out, 42, 0), "Video write");
         if (in.read() == 1 && in.read() == 1) {
             out.write(1);
             // Simulate CameraService waiting for capture workers to release their devices.

@@ -163,16 +163,16 @@ public final class CameraService extends Service {
                     width = w;
                     height = h;
                 }
-                @Override public void frame(CaptureAvc.Packet packet, long pts) throws IOException {
+                @Override public boolean frame(CaptureAvc.Packet packet, long pts) {
                     Settings s = settings;
                     synchronized (packets) {
-                        packet.write(packets, pts, s.rotation / 90 | (s.mirror ? 4 : 0));
-                        packets.flush();
+                        if (!packet.send(packets, pts, s.rotation / 90 | (s.mirror ? 4 : 0))) return false;
                     }
                     if (!live && owner == link) {
                         live = true;
                         status(R.string.live);
                     }
+                    return true;
                 }
                 @Override public void measured(int frames, int rate) {
                     if (socket != peer) return;

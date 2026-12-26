@@ -264,8 +264,12 @@ def stream(sock, name, args):
                     if audio is None:
                         import sounddevice as sd
                         audio = stack.enter_context(sd.RawOutputStream(
-                            device=args.audio_output, channels=1, samplerate=48000, dtype="int16"))
-                    audio.write(bytes(data))
+                            device=args.audio_output, channels=1, samplerate=48000, dtype="int16",
+                            blocksize=960))
+                    # The same thread reads video and sends heartbeats. Drop late audio
+                    # when the device cannot accept the entire mono PCM16 packet now.
+                    if audio.write_available >= len(data) // 2:
+                        audio.write(bytes(data))
                 continue
             for frame in decoder.decode(av.Packet(data)):
                 if camera is None:

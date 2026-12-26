@@ -44,6 +44,28 @@ class ReceiverTest(unittest.TestCase):
              patch("time.monotonic", side_effect=[0, 5, 12]), self.assertRaises(TimeoutError):
             sc.stream(None, "Desk", args)
 
+    def test_busy_audio_device_does_not_delay_video(self):
+        sound = MagicMock()
+        sink = sound.RawOutputStream.return_value.__enter__.return_value
+        sink.write_available = 0
+        sink.write.side_effect = AssertionError("Blocked reading video for audio")
+        args = SimpleNamespace(audio_output="virtual", device=None)
+        decoder = MagicMock()
+        decoder.decode.return_value = []
+        def traffic(*_):
+            for _ in range(25):
+                yield None, bytes(1920)
+            yield 0, b"frame"
+            sink.write_available = 2
+            sink.write.side_effect = None
+            yield None, b"\x01\x02\x03\x04"
+        with patch.dict(sys.modules, sounddevice=sound), patch.object(sc, "av") as codec, \
+                patch.object(sc, "packets", traffic):
+            codec.CodecContext.create.return_value = decoder
+            sc.stream(None, "Desk", args)
+        decoder.decode.assert_called_once()
+        sink.write.assert_called_once_with(b"\x01\x02\x03\x04")
+
     def test_mobile_name(self):
         for name in ("Studio", "Žlutý stůl", "HUAWEI YAL-L21"):
             self.assertEqual(sc.label(b"NAME " + base64.b64encode(name.encode())), name)

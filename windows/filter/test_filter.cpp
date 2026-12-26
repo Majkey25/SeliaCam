@@ -111,6 +111,23 @@ static void frames() {
     }
 }
 
+static void timing() {
+    constexpr LONGLONG ms = 10000, video = 1000 * ms / 30, audio = 20 * ms;
+    assert(sampleTime(video, video + ms, video, false) == video);
+    auto late = video + 600 * ms;
+    assert(sampleTime(video, late, video, false) == late);
+    assert(sampleTime(audio, audio + 600 * ms, audio, true) == audio + 600 * ms);
+    LONGLONG due = 0, now = 0;
+    int blocks = 0;
+    while (now < 1000 * ms) {
+        if (blocks == 5) now += 45 * ms;
+        due = sampleTime(due, now, audio, true) + audio;
+        now = std::max(now, due);
+        ++blocks;
+    }
+    assert(blocks == 50);
+}
+
 static void contention() {
     wchar_t guard[64], map[64], event[64];
     swprintf_s(guard, L"Local\\SeliaTest.%lu.lock", GetCurrentProcessId());
@@ -134,6 +151,8 @@ static void contention() {
         image.frame = GetTickCount64();
         assert(read(0) == 77 && read(2) == 77);
         assert(WaitForSingleObject(signal, 0) == WAIT_TIMEOUT);
+        image.frame = GetTickCount64() - 150;
+        assert(read(0) == 77);
         std::thread([&] { assert(read(0) == 77); }).join();
         image.stopped = GetTickCount64();
         assert(read(0) == 16);
@@ -327,6 +346,7 @@ static void enumerate(HMODULE dll, bool microphone) {
 }
 
 int main() {
+    timing();
     frames();
     contention();
     audio();

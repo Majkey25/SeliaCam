@@ -32,11 +32,18 @@ final class CaptureAvc {
 
         int size() { return bytes.limit() - HEADER; }
 
-        void write(OutputStream out, long pts, int flags) throws IOException {
+        /** A failed write or flush is a lost peer, separate from a codec failure. */
+        boolean send(OutputStream out, long pts, int flags) {
             bytes.putInt(0, size());
             bytes.putLong(4, pts);
             bytes.put(12, (byte) flags);
-            out.write(bytes.array(), 0, bytes.limit());
+            try {
+                out.write(bytes.array(), 0, bytes.limit());
+                out.flush();
+                return true;
+            } catch (IOException disconnected) {
+                return false;
+            }
         }
     }
 

@@ -35,7 +35,7 @@ import static android.hardware.camera2.CaptureRequest.*;
 /** One connection. Camera, encoder and settings callbacks share a single looper. */
 final class Capture implements AutoCloseable {
     interface Listener {
-        void frame(CaptureAvc.Packet packet, long ptsUs) throws IOException;
+        boolean frame(CaptureAvc.Packet packet, long ptsUs);
         void measured(int fps, int kbps);
         void reconnect();
         void error(String message);
@@ -424,7 +424,10 @@ final class Capture implements AutoCloseable {
                 codec.releaseOutputBuffer(index, false);
                 if (frame != null && !closed) {
                     long before = SystemClock.elapsedRealtime();
-                    listener.frame(frame, b.presentationTimeUs);
+                    if (!listener.frame(frame, b.presentationTimeUs)) {
+                        listener.reconnect();
+                        return;
+                    }
                     if (!closed && rate.sent(frame.size(), before, SystemClock.elapsedRealtime())) {
                         listener.measured(rate.fps(), rate.kbps());
                         if (rate.target() != appliedBitrate) setBitrate(rate.target());

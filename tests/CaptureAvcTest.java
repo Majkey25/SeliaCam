@@ -1,7 +1,9 @@
 package com.majkeylab.seliacam;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -22,7 +24,7 @@ public final class CaptureAvcTest {
         if (packet == null) return null;
         ByteArrayOutputStream wire = new ByteArrayOutputStream();
         long pts = 0x0102030405060708L;
-        packet.write(wire, pts, 5);
+        if (!packet.send(wire, pts, 5)) throw new AssertionError("Lost video packet");
         ByteBuffer b = ByteBuffer.wrap(wire.toByteArray());
         if (b.getInt() != packet.size() || b.getLong() != pts || b.get() != 5 || b.remaining() != packet.size())
             throw new AssertionError("Wrong video header or stale packet tail");
@@ -84,6 +86,12 @@ public final class CaptureAvcTest {
         CaptureAvc.Packet shortFrame = avc.read(data(0, 0, 1, 65, 3), false, false, false);
         if (shortFrame != big) throw new AssertionError("Packet was not reused");
         expect(shortFrame, 0, 0, 1, 65, 3);
+        OutputStream disconnected = new OutputStream() {
+            @Override public void write(int b) throws IOException { throw new IOException("Peer closed"); }
+        };
+        if (shortFrame.send(disconnected, 0, 0) ||
+                shortFrame.send(new BufferedOutputStream(disconnected, 2048), 0, 0))
+            throw new AssertionError("Disconnected peer counted as a completed frame");
 
         avc = new CaptureAvc();
         expect(avc.read(data(0, 0, 0, 1, 103, 7, 0, 0, 0, 1, 104, 8), true, false, false));

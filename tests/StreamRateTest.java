@@ -32,6 +32,24 @@ public final class StreamRateTest {
         require(rate.target() == 16_000_000);
         for (int i = 0; i < 20; i++) now = window(rate, now, 39);
         require(rate.target() == 1_000_000);
+
+        // A slow consumer processes 25 fps even as the encoder sends fewer bytes.
+        StreamRate limited = new StreamRate(16_000_000);
+        limited.sent(1, 0, 0);
+        for (int t = 40; t <= 20_000; t += 40)
+            limited.sent(limited.target() / 200, t - 39, t);
+        require(limited.fps() == 25 && limited.target() == 12_000_000);
+        // If the connection deteriorates further, a plateau must not prevent another cut.
+        for (int t = 20_050; t <= 21_000; t += 50)
+            limited.sent(limited.target() / 200, t - 49, t);
+        require(limited.fps() == 20 && limited.target() == 9_000_000);
+        // On a byte-limited link, smaller packets raise fps. Keep adapting.
+        for (int t = 21_040; t <= 22_000; t += 40)
+            limited.sent(limited.target() / 200, t - 39, t);
+        require(limited.fps() == 25 && limited.target() == 6_750_000);
+        now = 22_000;
+        for (int i = 0; i < 5; i++) now = window(limited, now, 3);
+        require(limited.target() > 6_750_000);
         StreamRate manual = new StreamRate(2_000_000);
         manual.sent(1, 0, 0);
         window(manual, 0, 3);

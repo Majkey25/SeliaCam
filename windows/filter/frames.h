@@ -22,6 +22,12 @@ inline bool freshAt(ULONGLONG now, ULONGLONG frame) {
     return frame && now - frame < 1500;
 }
 
+// Use the latest video after a missed slot. Audio can catch up a short scheduling
+// delay from its ring, but must resync before the ring's backlog limit.
+inline LONGLONG sampleTime(LONGLONG due, LONGLONG now, LONGLONG period, bool audio) {
+    return now - due >= (audio ? 5 * period : period) ? now : due;
+}
+
 inline void black(BYTE* dest, Mode out) {
     std::fill_n(reinterpret_cast<WORD*>(dest), out.width * out.height, WORD(0x8010));
 }
@@ -304,9 +310,9 @@ public:
                 WaitForSingleObject(published, wait);
             fresh = source.locked(copy, remaining());
         }
-        // A busy writer can block either lock. Reuse at most a few frames, and
-        // never reuse a snapshot after observing Stop or an invalid publication.
-        if (!fresh && lastFrame && GetTickCount64() - lastFrame < 100) fresh = true;
+        // Use the same freshness limit if the writer holds the lock. Observing
+        // Stop or an invalid publication above invalidates the snapshot immediately.
+        if (!fresh && freshAt(GetTickCount64(), lastFrame)) fresh = true;
         if (fresh) render(snapshot.get(), lastWidth, lastHeight, dest, mode);
         else black(dest, mode);
         return launch && !fresh;
