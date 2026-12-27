@@ -673,6 +673,7 @@ public final class MainActivity extends Activity {
                 apply();
             });
             add(helper, WRAP_CONTENT, 10);
+            if (Motion.supported()) add(text(getString(R.string.motion_performance), 13, muted), WRAP_CONTENT, 6);
 
             LinearLayout quick = row(48, 12);
             cell(quick, centeredButton(getString(R.string.motion_vanish), R.drawable.ic_motion_dust,

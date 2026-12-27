@@ -2,6 +2,7 @@
     <string name="motion">Reakce</string>
     <string name="motion_on">Zapnuto</string>
     <string name="motion_automatic">Automatické reakce</string>
+    <string name="motion_performance">Rozpoznávání gest je náročné na výkon telefonu. Když se obraz zadrhává, vypni ho tady a použij Lensvia Studio ve Windows.</string>
     <string name="motion_off">Automatické reakce jsou vypnuté. Tlačítka fungují při vysílání i bez nich.</string>
     <string name="motion_ready">Připraveno. Reakce se spustí, až budeš vysílat.</string>
     <string name="motion_watching">Sleduju gesta a výrazy tváře</string>

@@ -2,6 +2,7 @@
     <string name="motion">Reactions</string>
     <string name="motion_on">On</string>
     <string name="motion_automatic">Automatic reactions</string>
+    <string name="motion_performance">Gesture recognition works best on faster phones. If video stutters, turn it off here and use Lensvia Studio on Windows.</string>
     <string name="motion_off">Automatic reactions are off. The buttons still work while you are live.</string>
     <string name="motion_ready">Ready. Reactions start once you are live.</string>
     <string name="motion_watching">Watching for gestures and expressions</string>

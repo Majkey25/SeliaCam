@@ -18,7 +18,6 @@ import warnings
 
 import av
 import numpy as np
-import pyvirtualcam
 
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 HEADER = struct.Struct(">iqB")
@@ -250,6 +249,8 @@ def output(name, device):
 
 
 def stream(sock, name, args):
+    import pyvirtualcam
+
     decoder = av.CodecContext.create("h264", "r")
     decoder.thread_count = 1
     decoder.options = {"max_pixels": str(1920 * 1088)}

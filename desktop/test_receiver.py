@@ -238,7 +238,7 @@ class ReceiverTest(unittest.TestCase):
         left, right = socket.socketpair()
         camera = MagicMock(width=320, height=180, device="synthetic")
         args = SimpleNamespace(device=None, audio_output=None)
-        with left, right, patch.object(sys, "platform", "darwin"), patch.object(sc.pyvirtualcam, "Camera") as factory:
+        with left, right, patch.object(sys, "platform", "darwin"), patch("pyvirtualcam.Camera") as factory:
             factory.return_value.__enter__.return_value = camera
             right.sendall(sc.HEADER.pack(-2, 0, 0) + b"\0\0" + sc.HEADER.pack(len(data), 0, 0) + data)
             right.shutdown(socket.SHUT_WR)

@@ -15,6 +15,7 @@ Use a USB cable or local Wi-Fi. Adjust the picture from your phone.</p>
 <p align="center">
   <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia.apk"><strong>Android APK</strong></a> ·
   <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia-Windows-x64.zip"><strong>Windows x64</strong></a> ·
+  <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia-Studio-Windows.zip"><strong>Studio for Windows</strong></a> ·
   <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/Lensvia-Linux-macOS.zip"><strong>Linux &amp; macOS</strong></a> ·
   <a href="https://github.com/Majkey25/SeliaCam/releases/latest/download/SHA256SUMS.txt">Checksums</a>
 </p>
@@ -84,6 +85,12 @@ Automatic reactions start off. On Android 7 or later, switch them on and choose 
 Keep the hand or face in good light. Set rotation so the preview is upright. Hold a pose for about half a second and release it before repeating it. To avoid accidental reactions, assign **Off** to any triggers you do not need. **Random** picks a temporary effect. **Clear** ends the current effect.
 
 Choose **Your GIF** for a trigger and select an animated GIF up to 6 MiB and 1280 × 1280. It replaces the video for four seconds. The phone keeps a private copy for that trigger. Changing the assignment or resetting it deletes that copy. The original file stays in place.
+
+### Run reactions on Windows
+
+Use [Lensvia Studio](desktop/studio/README.md) to process gestures on the PC. It uses USB and the existing Windows virtual camera. Leave the Android microphone and automatic reactions off. In Studio, select the phone and start the camera **before** opening it in a meeting app.
+
+Choose a GIF, JPG or PNG for a gesture. Hold a thumbs-up to show it until you release the gesture. Snap to disappear until you lower your hand. For a sharp background, move the chair away and take a clean room photo with the seven-second timer. The photo stays on this PC.
 
 The phone estimates the background behind people from surrounding pixels. Edges can be visible, especially with fast motion. When there is no usable mask, the transition covers the whole image. The effect can include other people in view. **Stop the camera for privacy.**
 

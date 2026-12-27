@@ -1,0 +1,7 @@
+# Tested on 64-bit CPython 3.12 for Windows.
+av==17.1.0
+numpy==2.5.5
+opencv-contrib-python==5.1.0.95
+Pillow==12.3.0
+mediapipe==0.10.35
+PySide6-Essentials==6.11.3
