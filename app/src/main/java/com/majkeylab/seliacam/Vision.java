@@ -23,23 +23,28 @@ import static com.majkeylab.seliacam.Motion.Trigger;
 @androidx.annotation.RequiresApi(24)
 final class Vision implements AutoCloseable {
     private final Context context;
-    private final Signals signals = new Signals();
+    private final Motion config;
+    private final Signals signals;
     private GestureRecognizer hands;
     private FaceLandmarker faces;
     private ImageSegmenter segmenter;
     private long nextFace;
 
-    Vision(Context context) { this.context = context; }
+    Vision(Context context, Motion config) {
+        this.context = context;
+        this.config = config;
+        signals = new Signals(config.bindings.keySet());
+    }
 
     private static BaseOptions model(String name) {
         return BaseOptions.builder().setModelAssetPath(name).build();
     }
 
-    Trigger recognize(Motion config, ByteBuffer rgba, int w, int h, long now) {
+    Trigger recognize(ByteBuffer rgba, int w, int h, long now) {
         try (MPImage image = new ByteBufferImageBuilder(rgba, w, h, MPImage.IMAGE_FORMAT_RGBA).build()) {
             if (config.hands) {
-                Trigger t = hand(image, now, config.bindings.containsKey(Trigger.SNAP));
-                if (t != null && config.bindings.containsKey(t)) return t;
+                Trigger t = hand(image, now);
+                if (t != null) return t;
             }
             if (config.face && now >= nextFace) {
                 nextFace = now + 140;
@@ -49,19 +54,19 @@ final class Vision implements AutoCloseable {
         }
     }
 
-    private Trigger hand(MPImage image, long now, boolean snap) {
+    private Trigger hand(MPImage image, long now) {
         if (hands == null) hands = GestureRecognizer.createFromOptions(context,
                 GestureRecognizer.GestureRecognizerOptions.builder()
                         .setBaseOptions(model("gesture_recognizer.task")).setRunningMode(RunningMode.VIDEO).build());
         var result = hands.recognizeForVideo(image, now);
-        if (result.landmarks().isEmpty()) return signals.hand(now, "", 0, -1, snap);
+        if (result.landmarks().isEmpty()) return signals.hand(now, "", 0, -1);
         List<NormalizedLandmark> points = result.landmarks().get(0);
         float span = Math.max(distance(points, 0, 9, image), distance(points, 5, 17, image));
         float gap = span < 12 ? -1 : distance(points, 4, 12, image) / span;
         if (result.gestures().isEmpty() || result.gestures().get(0).isEmpty())
-            return signals.hand(now, "", 0, gap, snap);
+            return signals.hand(now, "", 0, gap);
         Category best = result.gestures().get(0).get(0);
-        return signals.hand(now, best.categoryName(), best.score(), gap, snap);
+        return signals.hand(now, best.categoryName(), best.score(), gap);
     }
 
     private static float distance(List<NormalizedLandmark> points, int a, int b, MPImage image) {

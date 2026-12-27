@@ -45,15 +45,13 @@ final class Renderer implements AutoCloseable {
             """;
 
     // The four tone curves preserve black and white. Apply them before adjusting chroma.
-    private static final String FRAGMENT = """
+    static final String GRADING = """
             #extension GL_OES_EGL_image_external : require
             #ifdef GL_FRAGMENT_PRECISION_HIGH
             precision highp float;
             #else
             precision mediump float;
             #endif
-            varying vec2 uv;
-            varying vec2 place;
             uniform samplerExternalOES frame;
             uniform vec2 texel;
             uniform vec3 balance;
@@ -66,10 +64,10 @@ final class Renderer implements AutoCloseable {
             uniform float phase;
             const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 
-            void main() {
-                vec3 source = texture2D(frame, uv).rgb;
+            vec3 grade(vec3 source, vec2 uv, vec2 place, bool live) {
                 vec3 c = source;
-                if (detail.x > 0.0) {
+                // A background replacement must never sample neighboring camera pixels.
+                if (live && detail.x > 0.0) {
                     vec3 around = texture2D(frame, uv + vec2(texel.x, 0.0)).rgb
                             + texture2D(frame, uv - vec2(texel.x, 0.0)).rgb
                             + texture2D(frame, uv + vec2(0.0, texel.y)).rgb
@@ -86,7 +84,7 @@ final class Renderer implements AutoCloseable {
                 vec3 dark = 1.0 - c;
                 c += curve.w * c * dark * dark * dark;
 
-                if (glow > 0.0) {
+                if (live && glow > 0.0) {
                     // Soft diffusion from nearby highlights without a second render pass.
                     vec2 d = texel * 4.5;
                     vec3 blur = 0.25 * (texture2D(frame, uv + d).rgb + texture2D(frame, uv - d).rgb
@@ -99,7 +97,7 @@ final class Renderer implements AutoCloseable {
                     vec3 printColor = mix(vec3(0.055, 0.095, 0.16), vec3(1.0, 0.91, 0.72), c);
                     c = mix(c, printColor, film.x);
                 }
-                if (film.z > 0.0) {
+                if (live && film.z > 0.0) {
                     vec2 shift = vec2(3.0 * texel.x, 0.0);
                     vec3 bleed = vec3(texture2D(frame, uv + shift).r, source.g,
                             texture2D(frame, uv - shift).b);
@@ -128,7 +126,15 @@ final class Renderer implements AutoCloseable {
                     float noise = fract((seed.x + seed.y) * seed.x);
                     c += (noise - 0.5) * film.y * (0.08 + 0.88 * y * (1.0 - y));
                 }
-                gl_FragColor = vec4(mix(source, clamp(c, 0.0, 1.0), strength), 1.0);
+                return mix(source, clamp(c, 0.0, 1.0), strength);
+            }
+            """;
+
+    private static final String FRAGMENT = GRADING + """
+            varying vec2 uv;
+            varying vec2 place;
+            void main() {
+                gl_FragColor = vec4(grade(texture2D(frame, uv).rgb, uv, place, true), 1.0);
             }
             """;
 
@@ -147,21 +153,23 @@ final class Renderer implements AutoCloseable {
     private Size previewSize;
     private SurfaceTexture camera;
     private Surface input;
-    private int program, texture, crop, balance, curve, color, detail;
+    private int program, texture, crop, phase, frameIndex;
     private EGLSurface analysis = EGL14.EGL_NO_SURFACE;
     private MotionLayer layer;
     private volatile MotionWorker worker;
     private volatile boolean motionFailed;
+    private volatile Reaction vanished;
     private android.content.Context app;
     private Motion motion;
     private Settings settings;
-    private int film, glow, strength, phase, frameIndex;
+    private Look look;
     private final float[] matrix = new float[16];
     // glVertexAttribPointer reads the client buffer on every draw.
     private final FloatBuffer corners = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
 
-    Renderer(Size size, Surface output, Look look, Listener listener) throws IOException {
+    Renderer(Size size, Surface output, Look look, Reaction vanished, Listener listener) throws IOException {
         this.size = size;
+        this.vanished = vanished;
         this.listener = listener;
         thread.start();
         handler = new Handler(thread.getLooper());
@@ -191,27 +199,33 @@ final class Renderer implements AutoCloseable {
 
     Surface input() { return input; }
 
+    Reaction vanished() { return vanished; }
+
     void look(Look value) { handler.post(() -> { if (!closed) apply(value); }); }
 
     void motion(android.content.Context app, Motion value, Settings settings) {
         handler.post(() -> {
             if (closed) return;
             MotionWorker.Playback active = worker == null ? null : worker.playing;
-            boolean hidden = active != null && active.reaction.effect == Motion.Effect.DUST;
+            if (worker == null && vanished != null) active = new MotionWorker.Playback(vanished, null, null);
+            boolean resume = active != null && !active.reaction.expired(SystemClock.elapsedRealtime());
             dropMotion();
             this.app = app;
             this.settings = settings;
             motion = value;
             motionFailed = false;
-            if (hidden || !motion.bindings.isEmpty()) openMotion();
-            if (hidden && worker != null) worker.resumeDust(active.reaction);
+            if (resume || !motion.bindings.isEmpty()) openMotion();
+            if (resume && worker != null) worker.resume(active);
         });
     }
 
     void play(Motion.Trigger trigger, Motion.Effect effect) {
         handler.post(() -> {
             if (closed || motion == null) return;
-            if (effect == Motion.Effect.OFF && motion.bindings.isEmpty()) dropMotion();
+            if (effect == Motion.Effect.OFF && (motion.bindings.isEmpty() || worker == null)) {
+                vanished = null;
+                dropMotion();
+            }
             else {
                 if (layer == null && effect != Motion.Effect.OFF) openMotion();
                 if (worker != null) worker.play(trigger, effect);
@@ -252,9 +266,14 @@ final class Renderer implements AutoCloseable {
             int h = swap ? size.getWidth() : size.getHeight();
             float scale = 384f / Math.max(w, h);
             layer = new MotionLayer(corners, settings.rotation, settings.mirror, (float)w / h);
+            layer.apply(look, size);
             worker = new MotionWorker(app, motion, Math.max(4, Math.round(w * scale / 4) * 4),
                     Math.max(4, Math.round(h * scale / 4) * 4));
-            if (Motion.supported()) analysis = window(worker.reader.getSurface());
+            motionFailed = false;
+            if (Motion.supported()) {
+                try { analysis = window(worker.reader.getSurface()); }
+                catch (IOException | RuntimeException unavailable) { motionFailed = true; }
+            }
         } catch (IOException | RuntimeException | LinkageError unavailable) {
             motionFailed = true;
             dropMotion();
@@ -328,16 +347,7 @@ final class Renderer implements AutoCloseable {
         if (status[0] == 0) throw new IOException(GLES20.glGetProgramInfoLog(program));
         GLES20.glUseProgram(program);
         crop = GLES20.glGetUniformLocation(program, "crop");
-        balance = GLES20.glGetUniformLocation(program, "balance");
-        curve = GLES20.glGetUniformLocation(program, "curve");
-        color = GLES20.glGetUniformLocation(program, "color");
-        detail = GLES20.glGetUniformLocation(program, "detail");
-        film = GLES20.glGetUniformLocation(program, "film");
-        glow = GLES20.glGetUniformLocation(program, "glow");
-        strength = GLES20.glGetUniformLocation(program, "strength");
         phase = GLES20.glGetUniformLocation(program, "phase");
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "texel"),
-                1f / size.getWidth(), 1f / size.getHeight());
         corners.put(new float[]{-1, -1, 1, -1, -1, 1, 1, 1}).position(0);
         int corner = GLES20.glGetAttribLocation(program, "corner");
         GLES20.glEnableVertexAttribArray(corner);
@@ -374,6 +384,22 @@ final class Renderer implements AutoCloseable {
     }
 
     private void apply(Look look) {
+        this.look = look;
+        if (layer != null) layer.apply(look, size);
+        applyLook(program, look, size);
+    }
+
+    static void applyLook(int program, Look look, Size size) {
+        GLES20.glUseProgram(program);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "texel"),
+                1f / size.getWidth(), 1f / size.getHeight());
+        int balance = GLES20.glGetUniformLocation(program, "balance");
+        int curve = GLES20.glGetUniformLocation(program, "curve");
+        int color = GLES20.glGetUniformLocation(program, "color");
+        int detail = GLES20.glGetUniformLocation(program, "detail");
+        int film = GLES20.glGetUniformLocation(program, "film");
+        int glow = GLES20.glGetUniformLocation(program, "glow");
+        int strength = GLES20.glGetUniformLocation(program, "strength");
         float warm = look.get(TEMPERATURE) / 100f, tint = look.get(TINT) / 100f;
         float red = 1 + .18f * warm + .04f * tint, green = 1 - .1f * tint, blue = 1 - .25f * warm + .04f * tint;
         float luma = .299f * red + .587f * green + .114f * blue;
@@ -408,8 +434,10 @@ final class Renderer implements AutoCloseable {
             if (layer != null) {
                 long now = SystemClock.elapsedRealtime();
                 try {
-                    layer.prepare(worker.playing, now, left, top, w, h);
-                    if (worker.request(now)) {
+                    MotionWorker.Playback active = worker.playing;
+                    vanished = active != null && active.reaction.effect == Motion.Effect.DUST ? active.reaction : null;
+                    layer.prepare(active, now, left, top, w, h, !motionFailed, frameIndex / 1024f);
+                    if (!motionFailed && worker.request(now)) {
                         current(analysis);
                         GLES20.glViewport(0, 0, worker.width, worker.height);
                         layer.sample();
@@ -419,7 +447,7 @@ final class Renderer implements AutoCloseable {
                 } catch (IOException | RuntimeException unavailable) {
                     current(encoder);
                     motionFailed = true;
-                    dropMotion();
+                    layer.prepare(worker.playing, now, left, top, w, h, false, frameIndex / 1024f);
                 }
                 GLES20.glUseProgram(program);
             }
@@ -447,6 +475,11 @@ final class Renderer implements AutoCloseable {
 
     private void output(Size target) {
         GLES20.glViewport(0, 0, target.getWidth(), target.getHeight());
+        if (layer == null && vanished != null) {
+            GLES20.glClearColor(.035f, .05f, .12f, 1f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            return;
+        }
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         if (layer != null) {
             layer.composite(Math.min(target.getWidth(), target.getHeight()));

@@ -34,13 +34,22 @@ final class MotionWorker implements AutoCloseable {
 
     static final class Playback {
         final Reaction reaction;
+        final Movie gif;
         volatile Texture texture;
-        Playback(Effect effect, Texture texture) {
-            this(new Reaction(effect, SystemClock.elapsedRealtime()), texture);
-        }
-        Playback(Reaction reaction, Texture texture) {
+        Playback(Reaction reaction, Movie gif, Texture texture) {
             this.texture = texture;
+            this.gif = gif;
             this.reaction = reaction;
+        }
+
+        void updateMask(Background background) {
+            if (!background.detected) {
+                texture = null;
+                return;
+            }
+            Texture plate = new Texture(background.width, background.height);
+            background.write(plate.pixels);
+            texture = plate;
         }
     }
 
@@ -54,7 +63,6 @@ final class MotionWorker implements AutoCloseable {
     private final Background background;
     private final Random random = new Random();
     private Vision vision;
-    private Movie gif;
     private Bitmap canvas;
     private Effect previous;
     private long blockedUntil, lastMask, nextMask;
@@ -87,9 +95,9 @@ final class MotionWorker implements AutoCloseable {
         return true;
     }
 
-    void resumeDust(Reaction dust) {
-        playing = new Playback(dust, null);
-        needMask = true;
+    void resume(Playback active) {
+        // The new viewport invalidates a mask. A GIF can keep showing its last frame.
+        start(new Playback(active.reaction, active.gif, active.gif == null ? null : active.texture));
     }
 
     void resetBackground() {
@@ -109,43 +117,55 @@ final class MotionWorker implements AutoCloseable {
     }
 
     private void begin(Trigger trigger, Effect effect, long now) {
-        handler.removeCallbacks(drawGif);
-        gif = null;
-        needMask = false;
         if (effect == Effect.OFF) {
+            handler.removeCallbacks(drawGif);
+            needMask = false;
             playing = null;
             blockedUntil = now + 800;
             return;
         }
         if (effect == Effect.RANDOM) effect = Reaction.random(random, previous);
-        previous = effect;
+        if (effect == Effect.BOTH && playing != null && playing.reaction.effect == Effect.DUST)
+            effect = Effect.RETURN;
+        Movie gif = null;
         Texture texture = null;
         if (effect == Effect.GIF) {
             try {
                 gif = Motion.movie(context, trigger);
-                texture = gifFrame(0);
+                texture = gifFrame(gif, 0);
             } catch (IOException | RuntimeException invalid) {
-                gifFailed();
+                gifErrorUntil = SystemClock.elapsedRealtime() + 2500;
                 return;
             }
-        } else if (effect != Effect.CONFETTI) {
-            needMask = true;
-            if (background.detected && now - lastMask < 900) texture = plate();
         }
-        playing = new Playback(effect, texture);
-        blockedUntil = now + Math.max(1700, playing.reaction.duration + 450);
-        if (gif != null) handler.postDelayed(drawGif, 66);
+        start(new Playback(new Reaction(effect, SystemClock.elapsedRealtime()), gif, texture));
     }
 
-    private Texture gifFrame(long time) {
+    private void start(Playback next) {
+        handler.removeCallbacks(drawGif);
+        previous = next.reaction.effect;
+        needMask = next.gif == null && previous != Effect.CONFETTI;
+        if (needMask && !error && SystemClock.elapsedRealtime() - lastMask < 900) next.updateMask(background);
+        blockedUntil = next.reaction.start + Math.max(1700, next.reaction.duration + 450);
+        playing = next;
+        if (next.gif != null) {
+            gifErrorUntil = 0;
+            handler.postDelayed(drawGif, 66);
+        }
+    }
+
+    private Texture gifFrame(Movie gif, long time) {
         if (canvas == null) canvas = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         canvas.eraseColor(0xff0a1016);
         Canvas c = new Canvas(canvas);
         float s = Math.min((float)width / gif.width(), (float)height / gif.height());
         c.translate((width - s * gif.width()) / 2, (height - s * gif.height()) / 2);
         c.scale(s, s);
-        gif.setTime((int)(time % gif.duration()));
-        gif.draw(c, 0, 0);
+        // A retiring worker may still be drawing during a rotation.
+        synchronized (gif) {
+            gif.setTime((int)(time % gif.duration()));
+            gif.draw(c, 0, 0);
+        }
         Texture texture = new Texture(width, height);
         canvas.copyPixelsToBuffer(texture.pixels);
         texture.pixels.flip();
@@ -154,25 +174,21 @@ final class MotionWorker implements AutoCloseable {
 
     private final Runnable drawGif = new Runnable() {
         public void run() {
-            if (closed || gif == null) return;
+            if (closed || playing == null || playing.gif == null) return;
             long now = SystemClock.elapsedRealtime();
-            if (playing == null || playing.reaction.expired(now)) {
-                gif = null;
+            if (playing.reaction.expired(now)) {
                 playing = null;
                 return;
             }
             try {
-                playing.texture = gifFrame(now - playing.reaction.start);
+                playing.texture = gifFrame(playing.gif, now - playing.reaction.start);
                 handler.postDelayed(this, 66);
-            } catch (RuntimeException e) { gifFailed(); }
+            } catch (RuntimeException e) {
+                // Keep the last valid frame for the rest of the replacement.
+                gifErrorUntil = now + 2500;
+            }
         }
     };
-
-    private Texture plate() {
-        Texture texture = new Texture(background.width, background.height);
-        background.write(texture.pixels);
-        return texture;
-    }
 
     private void receive(ImageReader source) {
         if (closed || android.os.Build.VERSION.SDK_INT < 24) return;
@@ -191,29 +207,30 @@ final class MotionWorker implements AutoCloseable {
                 }
                 rgba.flip();
             }
-            if (vision == null) vision = new Vision(context);
+            if (vision == null) vision = new Vision(context, config);
             if (playing != null && playing.reaction.expired(now)) {
                 playing = null;
                 needMask = false;
-            }
-            if (now >= blockedUntil && (config.hands || config.face)) {
-                Trigger trigger = vision.recognize(config, rgba.duplicate(), width, height, now);
-                Effect effect = config.bindings.get(trigger);
-                if (effect != null && (playing == null || playing.reaction.effect != Effect.DUST
-                        || effect == Effect.RETURN || effect == Effect.BOTH)) {
-                    last = trigger;
-                    recognizedAt = now;
-                    begin(trigger, effect, now);
-                }
             }
             if (needMask || now >= nextMask && config.mask) {
                 vision.segment(background, rgba.duplicate(), width, height);
                 lastMask = now;
                 nextMask = now + 550;
-                if (needMask && background.detected) playing.texture = plate();
+                if (needMask) playing.updateMask(background);
+            }
+            if (now >= blockedUntil && (config.hands || config.face)) {
+                Trigger trigger = vision.recognize(rgba.duplicate(), width, height, now);
+                Effect effect = Reaction.automatic(config.bindings.get(trigger),
+                        playing != null && playing.reaction.effect == Effect.DUST);
+                if (effect != null) {
+                    last = trigger;
+                    recognizedAt = now;
+                    begin(trigger, effect, now);
+                }
             }
             analyzed++;
         } catch (RuntimeException | LinkageError e) {
+            if (needMask && playing != null) playing.texture = null;
             error = true;
         } finally {
             // At most one frame in flight, with headroom for the encoder on slow devices.
@@ -221,13 +238,6 @@ final class MotionWorker implements AutoCloseable {
             nextFrame = now + Math.max(needMask ? 75 : config.hands ? 95 : 155, cost + cost / 3);
             busy = false;
         }
-    }
-
-    private void gifFailed() {
-        gifErrorUntil = SystemClock.elapsedRealtime() + 2500;
-        playing = null;
-        gif = null;
-        needMask = false;
     }
 
     @Override public void close() {

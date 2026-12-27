@@ -1,13 +1,14 @@
 package com.majkeylab.seliacam;
 
+import java.util.Set;
+
 import static com.majkeylab.seliacam.Motion.Trigger;
 
 /** Time-based gates. A held gesture must be released before it can fire again. */
 final class Signals {
     private static final class Hold {
-        Trigger candidate;
+        Trigger candidate, latched;
         long since, last, released;
-        boolean latched;
         Trigger sample(long now, Trigger value, int dwell) {
             if (now - last > 650) candidate = null;
             last = now;
@@ -16,11 +17,11 @@ final class Signals {
                 since = now;
             }
             if (value == null) {
-                if (now - released >= 230) latched = false;
+                if (now - released >= 230) latched = null;
             } else {
                 released = now;
-                if (!latched && now - since >= dwell) {
-                    latched = true;
+                if (latched != value && now - since >= dwell) {
+                    latched = value;
                     return value;
                 }
             }
@@ -29,20 +30,33 @@ final class Signals {
     }
 
     private final Hold hand = new Hold(), face = new Hold();
-    private long touching = -1, pinched = -1;
+    private final Set<Trigger> enabled;
+    private long touching = -1, pinched = -1, lastHand = -1, releaseWindow;
     private boolean armed;
+
+    Signals(Set<Trigger> enabled) { this.enabled = enabled; }
 
     // Distances are relative to palm size. This detects a visual pinch and release,
     // not the sound of fingers snapping.
-    Trigger hand(long now, String pose, float confidence, float gap, boolean snap) {
+    Trigger hand(long now, String pose, float confidence, float gap) {
+        boolean snap = enabled.contains(Trigger.SNAP);
+        long interval = lastHand < 0 ? 0 : now - lastHand;
+        lastHand = now;
         if (snap && gap >= 0 && gap < .28f) {
-            if (pinched < 0 || now - pinched > 280) touching = now;
+            // Allow two consecutive pinch samples on slower devices, but never span a stall.
+            if (pinched < 0 || now - pinched > Math.max(280, Math.min(520, interval))) {
+                touching = now;
+                armed = false;
+            }
             pinched = now;
-            if (now - touching >= 75) armed = true;
+            if (now - touching >= 75) {
+                armed = true;
+                releaseWindow = Math.max(360, Math.min(600, interval + 100));
+            }
             hand.sample(now, null, 0);
             return null;
         }
-        if (!snap || now - pinched > 360) armed = false;
+        if (!snap || now - pinched > releaseWindow) armed = false;
         if (armed && gap > .56f) {
             armed = false;
             pinched = -1;
@@ -56,13 +70,14 @@ final class Signals {
             case "ILoveYou" -> Trigger.HEART;
             default -> null;
         };
-        return hand.sample(now, t, 300);
+        return hand.sample(now, t != null && enabled.contains(t) ? t : null, 300);
     }
 
     Trigger face(long now, float smile, float left, float right, float jaw, float brow) {
-        boolean wink = Math.max(left, right) > .67f && Math.min(left, right) < .24f;
-        Trigger t = wink ? Trigger.WINK : jaw > .42f && brow > .32f ? Trigger.SURPRISE
-                : smile > .66f ? Trigger.SMILE : null;
+        boolean wink = enabled.contains(Trigger.WINK) && Math.max(left, right) > .67f && Math.min(left, right) < .24f;
+        Trigger t = wink ? Trigger.WINK
+                : enabled.contains(Trigger.SURPRISE) && jaw > .42f && brow > .32f ? Trigger.SURPRISE
+                : enabled.contains(Trigger.SMILE) && smile > .66f ? Trigger.SMILE : null;
         return face.sample(now, t, wink ? 125 : 360);
     }
 }

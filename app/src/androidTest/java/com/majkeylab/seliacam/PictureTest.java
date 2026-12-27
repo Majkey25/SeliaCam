@@ -37,7 +37,7 @@ public final class PictureTest extends Instrumentation {
         SharedPreferences prefs = getTargetContext().getSharedPreferences("picture_test", 0);
         prefs.edit().clear().apply();
         try (ImageReader sink = ImageReader.newInstance(SIZE, SIZE, PixelFormat.RGBA_8888, 3);
-             Renderer renderer = new Renderer(new Size(SIZE, SIZE), sink.getSurface(), new Look(prefs),
+             Renderer renderer = new Renderer(new Size(SIZE, SIZE), sink.getSurface(), new Look(prefs), null,
                      (e, submitted) -> failure = e)) {
             check(new Look(prefs).preset == Look.Preset.NATURAL, "Upgrade changed defaults");
             int[][] original = render(renderer, sink);

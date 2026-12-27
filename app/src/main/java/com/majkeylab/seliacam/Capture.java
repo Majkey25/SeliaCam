@@ -59,6 +59,7 @@ final class Capture implements AutoCloseable {
     private int appliedBitrate;
     private Surface input;
     private volatile Renderer renderer;
+    private volatile Reaction vanished;
     private final Context app;
     private final SharedPreferences prefs;
     private Preview preview;
@@ -87,8 +88,9 @@ final class Capture implements AutoCloseable {
         this.listener = listener;
     }
 
-    synchronized void start() {
+    synchronized void start(Reaction vanished) {
         if (closed || handler != null) return;
+        this.vanished = vanished;
         worker.start();
         handler = new Handler(worker.getLooper());
         handler.post(this::open);
@@ -106,7 +108,7 @@ final class Capture implements AutoCloseable {
             Size[] textures = info.get(SCALER_STREAM_CONFIGURATION_MAP).getOutputSizes(SurfaceTexture.class);
             if (textures != null && Arrays.asList(textures).contains(size)) {
                 try {
-                    renderer = new Renderer(size, input, new Look(prefs), (e, submitted) -> handler.post(() -> {
+                    renderer = new Renderer(size, input, new Look(prefs), vanished, (e, submitted) -> handler.post(() -> {
                         if (closed || renderer == null) return;
                         if (submitted) fail(e);
                         else retryDirect();
@@ -119,6 +121,7 @@ final class Capture implements AutoCloseable {
                     prepareEncoder();
                 }
             }
+            if (renderer == null && vanished != null) throw new IOException("Cannot restore Vanish");
             if (closed) return;
             manager.openCamera(settings.camera, devices, handler);
             opening = true;
@@ -229,6 +232,7 @@ final class Capture implements AutoCloseable {
     }
 
     Renderer renderer() { return renderer; }
+    Reaction vanished() { return vanished; }
 
     synchronized void updateMotion() {
         if (handler != null && !closed) handler.post(() -> {
@@ -286,6 +290,10 @@ final class Capture implements AutoCloseable {
     // Before sending the first frame we can still switch to the original path
     // without changing the format of an active stream.
     private void retryDirect() {
+        if (vanished != null) {
+            fail(new IOException("Cannot bypass Vanish"));
+            return;
+        }
         if (session != null) session.close();
         session = null;
         ready = false;
@@ -468,7 +476,10 @@ final class Capture implements AutoCloseable {
 
     private void releaseEncoder() {
         if (encoder != null) encoder.release();
-        if (renderer != null) renderer.close();
+        if (renderer != null) {
+            vanished = renderer.vanished();
+            renderer.close();
+        }
         renderer = null;
         if (input != null) input.release();
         encoder = null;

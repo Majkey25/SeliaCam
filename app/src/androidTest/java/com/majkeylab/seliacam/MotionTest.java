@@ -60,7 +60,7 @@ final class MotionTest {
         Motion.set(app, prefs, expected, Effect.CONFETTI);
         Motion config = new Motion(prefs);
         try (InputStream input = test.getContext().getAssets().open(photo + ".jpg");
-             Vision vision = new Vision(app)) {
+             Vision vision = new Vision(app, config)) {
             Bitmap full = BitmapFactory.decodeStream(input);
             int w = 320, h = Math.round(full.getHeight() * 80f / full.getWidth()) * 4;
             Bitmap small = Bitmap.createScaledBitmap(full, w, h, true);
@@ -77,10 +77,19 @@ final class MotionTest {
                 for (int i = 3; i < texture.limit(); i += 4) if ((texture.get(i) & 255) > 160) covered++;
                 check(covered > plate.width * plate.height / 12 && covered < plate.width * plate.height * .95f,
                         "Mask must separate the person and room");
+                MotionWorker.Playback dust = new MotionWorker.Playback(new Reaction(Effect.DUST, 0), null, null);
+                dust.updateMask(plate);
+                check(dust.texture != null, "Missing initial mask");
+                plate.update(rgba, java.nio.FloatBuffer.allocate(w * h));
+                dust.updateMask(plate);
+                check(dust.texture == null, "Stale silhouette after losing the person");
+                vision.segment(plate, rgba.duplicate(), w, h);
+                dust.updateMask(plate);
+                check(dust.texture != null, "Mask did not recover");
             }
             int fired = 0;
             for (int time = 1000; time <= 2000; time += 160) {
-                Trigger result = vision.recognize(config, rgba.duplicate(), w, h, time);
+                Trigger result = vision.recognize(rgba.duplicate(), w, h, time);
                 if (result == expected) fired++;
             }
             check(fired == 1, photo + " expected one " + expected + ", got " + fired);
@@ -103,9 +112,30 @@ final class MotionTest {
         if (Motion.supported()) check(renderer.analyzed() > 0, "No analysis frames");
         renderer.motion(app, new Motion(prefs), new Settings(prefs));
         check(test.render(renderer, sink)[0][0] < 130, "Settings revealed the camera");
+        Reaction hiddenState = renderer.vanished();
+        check(hiddenState != null && hiddenState.effect == Effect.DUST, "Missing session state");
+        try (android.media.ImageReader next = android.media.ImageReader.newInstance(128, 128,
+                android.graphics.PixelFormat.RGBA_8888, 3);
+             Renderer reconnected = new Renderer(new android.util.Size(128, 128), next.getSurface(),
+                     new Look(prefs), hiddenState, (e, submitted) -> { throw new AssertionError(e); })) {
+            reconnected.motion(app, new Motion(prefs), new Settings(prefs));
+            check(test.render(reconnected, next)[0][0] < 130, "Reconnect revealed first frame");
+        }
+        Look.select(prefs, Look.Preset.MONO);
+        renderer.look(new Look(prefs));
+        for (int[] pixel : test.render(renderer, sink))
+            check(Math.abs(pixel[0] - pixel[1]) <= 3 && Math.abs(pixel[1] - pixel[2]) <= 3,
+                    "Dust bypassed the monochrome look");
+        Look.select(prefs, Look.Preset.NATURAL);
+        renderer.look(new Look(prefs));
+        renderer.play(Trigger.THUMB, Effect.GIF);
+        long deadline = SystemClock.elapsedRealtime() + 2000;
+        while (!renderer.gifError() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20);
+        check(renderer.gifError() && !renderer.motionError(), "Bad GIF disabled recognition");
+        check(test.render(renderer, sink)[0][0] < 130, "Bad GIF revealed camera");
         renderer.play(null, Effect.OFF);
         int[] normal = test.render(renderer, sink)[0];
-        check(Math.abs(normal[0] - 200) <= 3, "Clear did not restore camera");
+        check(Math.abs(normal[0] - 200) <= 3 && renderer.vanished() == null, "Clear did not restore camera");
 
         // Two one-pixel frames, red then green. The real Android GIF decoder must advance.
         byte[] gif = Base64.decode("R0lGODlhAQABAIAAAP8AAAD/ACH5BAAKAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7", 0);
@@ -127,10 +157,6 @@ final class MotionTest {
         } catch (IOException expected) { }
         File file = new File(app.getNoBackupFilesDir(), "reaction-THUMB.gif");
         try {
-            renderer.play(Trigger.THUMB, Effect.GIF);
-            long deadline = SystemClock.elapsedRealtime() + 2000;
-            while (!renderer.gifError() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20);
-            check(renderer.gifError() && !renderer.motionError(), "Bad GIF disabled recognition");
             try (FileOutputStream stream = new FileOutputStream(file)) {
                 stream.write(Motion.readGif(new ByteArrayInputStream(gif)));
             }
@@ -143,6 +169,11 @@ final class MotionTest {
                 green |= color[1] > 230 && color[0] < 20;
             }
             check(red && green, "Missing GIF frame");
+            prefs.edit().putBoolean("mirror", true).apply();
+            renderer.motion(app, new Motion(prefs), new Settings(prefs));
+            int[] resumed = test.render(renderer, sink)[0];
+            check(resumed[0] > 230 && resumed[1] < 20 || resumed[1] > 230 && resumed[0] < 20,
+                    "Settings interrupted GIF");
             if (Motion.supported()) {
                 renderer.play(null, Effect.OFF);
                 prefs.edit().putBoolean("motionEnabled", true).putInt("rotation", 90)
@@ -192,7 +223,7 @@ final class MotionTest {
             public void error(String reason) { frames.set(-10000); }
             public void reconnect() { frames.set(-10000); }
         })) {
-            capture.start();
+            capture.start(null);
             check(first.await(5, TimeUnit.SECONDS), "No frames");
             Renderer renderer = capture.renderer();
             check(renderer != null, "Camera bypassed GL");

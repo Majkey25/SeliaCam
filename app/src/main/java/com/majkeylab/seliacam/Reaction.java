@@ -28,6 +28,11 @@ final class Reaction {
         return RANDOM[i] == previous ? RANDOM[(i + 1) % RANDOM.length] : RANDOM[i];
     }
 
+    static Effect automatic(Effect requested, boolean hidden) {
+        if (hidden) return requested == Effect.BOTH || requested == Effect.RETURN ? Effect.RETURN : null;
+        return requested == Effect.RETURN ? null : requested;
+    }
+
     boolean expired(long now) { return effect != Effect.DUST && now - start >= duration; }
 
     float position(long now) {

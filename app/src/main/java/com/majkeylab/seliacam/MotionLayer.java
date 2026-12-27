@@ -12,15 +12,15 @@ final class MotionLayer {
     private static final String VERTEX = """
         attribute vec2 vertex;
         uniform mat2 toView;
-        uniform mat2 toSensor;
-        uniform vec4 crop;
-        uniform float progress;
+        uniform mediump mat2 toSensor;
+        uniform mediump vec4 crop;
+        uniform mediump float progress;
         uniform float pointSize;
         uniform mediump int mode;
-        varying vec2 at;
-        varying vec2 sensor;
-        varying vec3 seed;
-        varying float opacity;
+        varying mediump vec2 at;
+        varying mediump vec2 sensor;
+        varying mediump vec3 seed;
+        varying mediump float opacity;
 
         vec3 noise(vec2 p) {
             vec3 q = fract(vec3(p.xyx) * vec3(0.1031,0.1030,0.0973));
@@ -59,40 +59,25 @@ final class MotionLayer {
             sensor = crop.xy + crop.zw * (raw + .5);
         }
         """;
-    private static final String FRAGMENT = """
-        #extension GL_OES_EGL_image_external : require
-        #ifdef GL_FRAGMENT_PRECISION_HIGH
-        precision highp float;
-        #else
-        precision mediump float;
-        #endif
-        uniform samplerExternalOES frame;
+    private static final String FRAGMENT = Renderer.GRADING + """
         uniform sampler2D plate;
-        uniform float progress;
+        uniform mediump float progress;
         uniform float aspect;
-        uniform vec4 crop;
-        uniform mat2 toSensor;
+        uniform mediump vec4 crop;
+        uniform mediump mat2 toSensor;
         uniform mediump int mode;
         uniform bool hasPlate;
-        varying vec2 at;
-        varying vec2 sensor;
-        varying vec3 seed;
-        varying float opacity;
+        varying mediump vec2 at;
+        varying mediump vec2 sensor;
+        varying mediump vec3 seed;
+        varying mediump float opacity;
 
         float hash(vec2 p) {
             vec2 s = fract(p * vec2(.1031, .0973));
             s += dot(s, s.yx + 19.19);
             return fract((s.x + s.y) * s.x);
         }
-        void main() {
-            if (mode == 0) {
-                gl_FragColor = vec4(texture2D(frame, sensor).rgb, 1.0);
-                return;
-            }
-            if (mode == 4) {
-                gl_FragColor = texture2D(plate, at);
-                return;
-            }
+        vec4 effectColor() {
             vec4 bg = texture2D(plate, at);
             if (!hasPlate) {
                 float stars = smoothstep(.992,1.0,hash(floor(at * vec2(232.,144.))));
@@ -112,8 +97,7 @@ final class MotionLayer {
                     vec2 r = mat2(cos(a),sin(a),-sin(a),cos(a))*p;
                     alpha = step(abs(r.x),.19+.11*sin(progress*24.+seed.y*6.28))*step(abs(r.y),.4);
                 }
-                gl_FragColor = vec4(rgb,alpha*opacity);
-                return;
+                return vec4(rgb,alpha*opacity);
             }
             vec2 square = vec2(aspect,1.);
             float t = progress;
@@ -138,11 +122,21 @@ final class MotionLayer {
                 float ring = 1.0-smoothstep(0.,.06,abs(d));
                 rgb += ring * vec3(.3,1.,.88);
             }
-            gl_FragColor = vec4(rgb, mask * coverage);
+            return vec4(rgb, mask * coverage);
+        }
+        void main() {
+            if (mode == 0) gl_FragColor = vec4(texture2D(frame, sensor).rgb, 1.0);
+            else if (mode == 4) gl_FragColor = texture2D(plate, at);
+            else {
+                vec4 result = effectColor();
+                vec2 place = ((sensor - crop.xy) / crop.zw - .5) * vec2(2., -2.);
+                if (mode != 6) result.rgb = grade(result.rgb, sensor, place, false);
+                gl_FragColor = result;
+            }
         }
         """;
 
-    private final int program, texture, mode, progress, size, crop, hasPlate;
+    private final int program, texture, mode, progress, size, crop, hasPlate, phase;
     private static final int COLS = 144, ROWS = 84;
     private final FloatBuffer grid = ByteBuffer.allocateDirect(COLS * ROWS * 8)
             .order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -182,6 +176,7 @@ final class MotionLayer {
         progress = location("progress");
         size = location("pointSize");
         hasPlate = location("hasPlate");
+        phase = location("phase");
         glGenTextures(1, names, 0);
         texture = names[0];
         glActiveTexture(GL_TEXTURE1);
@@ -199,7 +194,10 @@ final class MotionLayer {
 
     private int location(String name) { return glGetUniformLocation(program, name); }
 
-    void prepare(MotionWorker.Playback playback, long now, float x, float y, float w, float h) {
+    void apply(Look look, android.util.Size size) { Renderer.applyLook(program, look, size); }
+
+    void prepare(MotionWorker.Playback playback, long now, float x, float y, float w, float h,
+                 boolean maskAvailable, float grainPhase) {
         glUseProgram(program);
         glUniform4f(crop, x, y, w, h);
         if (playback == null || playback.reaction.expired(now)) {
@@ -215,7 +213,8 @@ final class MotionLayer {
             default -> 1;
         };
         position = playback.reaction.position(now);
-        MotionWorker.Texture image = playback.texture;
+        glUniform1f(phase, grainPhase);
+        MotionWorker.Texture image = maskAvailable || playback.gif != null ? playback.texture : null;
         if (image != null && image != uploaded) {
             glActiveTexture(GL_TEXTURE1);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, image.width, image.height, 0,
