@@ -8,22 +8,18 @@ import static com.majkeylab.seliacam.Motion.Trigger;
 final class Signals {
     private static final class Hold {
         Trigger candidate, latched;
-        long since, last, released;
+        long since, last;
         Trigger sample(long now, Trigger value, int dwell, boolean directSwitch) {
-            if (now - last > 650) candidate = null;
-            last = now;
-            if (candidate != value) {
+            if (candidate != value || now - last > 650) {
                 candidate = value;
                 since = now;
             }
+            last = now;
             if (value == null) {
-                if (now - released >= 230) latched = null;
-            } else {
-                released = now;
-                if ((latched == null || directSwitch && latched != value) && now - since >= dwell) {
-                    latched = value;
-                    return value;
-                }
+                if (now - since >= 230) latched = null;
+            } else if ((latched == null || directSwitch && latched != value) && now - since >= dwell) {
+                latched = value;
+                return value;
             }
             return null;
         }

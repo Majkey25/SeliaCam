@@ -26,6 +26,14 @@ public final class SignalsTest {
         check(direct.hand(420, "Open_Palm", .9f, 1) == null);
         check(direct.hand(740, "Open_Palm", .9f, 1) == Trigger.PALM);
         check(direct.hand(1200, "Open_Palm", .9f, 1) == null);
+        // A single miss after a playback pause is not a release.
+        check(direct.hand(4400, "", 0, -1) == null);
+        check(direct.hand(4500, "Open_Palm", .9f, 1) == null);
+        check(direct.hand(4900, "Open_Palm", .9f, 1) == null);
+        check(direct.hand(5100, "", 0, -1) == null);
+        check(direct.hand(5400, "", 0, -1) == null);
+        check(direct.hand(5500, "Open_Palm", .9f, 1) == null);
+        check(direct.hand(5900, "Open_Palm", .9f, 1) == Trigger.PALM);
         check(signals.hand(2300, "", 0, .1f) == null);
         check(signals.hand(2390, "", 0, .2f) == null);
         check(signals.hand(2480, "", 0, -1) == null);
@@ -57,6 +65,7 @@ public final class SignalsTest {
         check(signals.face(420, 0, .9f, .1f, 0, 0) == Trigger.WINK);
         check(signals.face(500, .9f, 0, 0, 0, 0) == null);
         check(signals.face(890, .9f, 0, 0, 0, 0) == null);
+        check(signals.face(940, 0, 0, 0, .8f, .1f) == null);
         check(signals.face(1200, 0, 0, 0, .8f, .1f) == null);
         check(signals.face(1300, 0, 0, 0, .8f, .7f) == null);
         check(signals.face(1700, 0, 0, 0, .8f, .7f) == Trigger.SURPRISE);

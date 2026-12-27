@@ -230,7 +230,7 @@ final class MotionLayer {
     }
 
     void composite(int shortSide) {
-        if (style == 0) return;
+        if (style == 0 || (position == 0 && style != 4)) return;
         glUseProgram(program);
         glEnable(GL_BLEND);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
