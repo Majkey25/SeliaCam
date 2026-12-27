@@ -227,6 +227,8 @@ class Studio(QWidget):
         self.end.currentIndexChanged.connect(self.changed)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
+        self.closing = False
+        self.display_key = None
         self.reload()
         self.sync()
 
@@ -235,6 +237,7 @@ class Studio(QWidget):
             available = devices()
         except (OSError, ValueError):
             available = {}
+            self.status.setText("ADB neběží. Spusť adb start-server a klikni na Obnovit.")
         self.device.clear()
         for serial, model in available.items():
             self.device.addItem(model, serial)
@@ -348,20 +351,30 @@ class Studio(QWidget):
     def tick(self):
         s = self.session
         if not s.thread.is_alive():
-            self.status.setText(s.error or "Kamera a mikrofon jsou vypnuté.")
+            self.status.setText(s.error or "Kamera je vypnutá. Po opětovném zapnutí ji v hovoru vyber znovu.")
             self.timer.stop()
             self.session = self.last = None
             self.monitor.show_frame(None, False)
             self.toggle.setEnabled(True)
             self.capture.setText("Vyfotit za 7 s")
             self.sync()
+            if self.closing:
+                self.close()
             return
         if s.stop.is_set():
+            return
+        if s.connection:
+            self.status.setText(s.connection)
+            if self.last is not None:
+                self.last = None
+                self.monitor.show_frame(None, False)
             return
         frame = s.preview
         if frame is None:
             return
-        if frame is not self.last:
+        display_key = (self.monitor.size(), self.mirror.isChecked())
+        if frame is not self.last or display_key != self.display_key:
+            self.display_key = display_key
             self.last = frame
             self.monitor.show_frame(frame, self.mirror.isChecked())
         left = max(0, int(s.record_at - time.monotonic() + .99))
@@ -374,8 +387,12 @@ class Studio(QWidget):
 
     def closeEvent(self, event):
         if self.session:
+            self.closing = True
             self.session.stop.set()
-            self.session.thread.join()
+            self.monitor.show_frame(None, False)
+            self.status.setText("Ukončuji přenos…")
+            event.ignore()
+            return
         event.accept()
 
 

@@ -13,7 +13,7 @@ DARK = (29, 22, 16)
 
 class Media:
     """Bound decoded animation memory. Transparent pixels never reveal the camera."""
-    def __init__(self, path):
+    def __init__(self, path, budget=256 * 1024**2):
         with Path(path).open("rb") as stream:
             data = stream.read(16 * 1024**2 + 1)
         if len(data) > 16 * 1024**2:
@@ -36,6 +36,9 @@ class Media:
                     source.draft("RGB", (1920, 1080))
                 frame = ImageOps.exif_transpose(source)
                 frame.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+                budget -= frame.width * frame.height * 3
+                if budget < 0:
+                    raise ValueError("Reaction images exceed memory budget")
                 rgba = frame.convert("RGBA")
                 image = Image.new("RGB", rgba.size, DARK[::-1])
                 image.paste(rgba, mask=rgba.getchannel("A"))
@@ -63,6 +66,8 @@ class Media:
 def align(reference, current):
     """Fit the stationary room outside the chair. Never fill gaps with live pixels."""
     h, w = current.shape[:2]
+    if abs(reference.shape[1] / reference.shape[0] * h / w - 1) > .025:
+        return None, False
     base = cv.resize(reference, (w, h)) if current.shape != reference.shape else reference
     scale = min(1., 720 / max(w, h))
     size = (round(w * scale), round(h * scale))
@@ -99,6 +104,8 @@ def align(reference, current):
     delta = dst - src
     center = np.median(delta, axis=0)
     keep = (np.max(np.abs(delta - center), axis=1) < 24)
+    if not matched and (keep.mean() < .58 or np.max(np.abs(center)) > 60):
+        return None, False
     if keep.mean() > .35:
         src, dst = src[keep], dst[keep]
         spread = src - src.mean(0)

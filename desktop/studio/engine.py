@@ -32,7 +32,7 @@ class Timeline:
             if ((mode == "hold" and not self.manual and gesture != self.key)
                     or (mode == "timer" or self.manual and mode == "hold") and now - self.since >= 4):
                 self.key = ""
-        elif fresh and rules.get(gesture, {}).get("effect") != "off" and gesture in rules:
+        elif fresh and gesture in rules and rules[gesture]["effect"] != "off":
             self.key, self.since, self.manual = gesture, now, False
         return self.key
 
@@ -59,14 +59,17 @@ def save_room(path, image):
 class Effect:
     def __init__(self):
         self.dust = self.plate = None
+        self.target = None
         self.amount = 0.
         self.last = None
 
     def render(self, live, now, vanish, plate):
         dt = min(.12, now - self.last) if self.last is not None else 0
         self.last = now
-        if vanish and self.dust is None:
-            self.plate = plate if plate is not None and plate.shape == live.shape else np.full_like(live, DARK)
+        usable = plate is not None and plate.shape == live.shape
+        if (vanish and self.dust is None) or (self.plate is not None and self.plate.shape != live.shape):
+            self.plate = plate if usable else np.full_like(live, DARK)
+            self.target = None
             self.dust = Dust(live, self.plate)
         if self.dust is None:
             return live
@@ -75,6 +78,13 @@ class Effect:
             if not vanish:
                 self.dust = self.plate = None
             return live
+        if self.amount == 1 and usable and plate is not self.plate:
+            if self.target is not plate:
+                self.target, self.blend_start = plate, now
+            blend = min(1., (now - self.blend_start) / .30)
+            if blend < 1:
+                return cv.addWeighted(self.plate, 1 - blend, self.target, blend, 0)
+            self.plate, self.target = self.target, None
         return self.dust.draw(live, self.plate, self.amount)
 
 
@@ -83,14 +93,15 @@ class Session:
         self.serial, self.rules, self.room = serial, rules, room
         self.source, self.output = source, output
         self.stop = threading.Event()
+        self.ready = threading.Event()
         self.buttons = queue.SimpleQueue()
         self.latest = self.preview = self.plate = None
-        self.gesture = self.effect = self.error = self.warning = ""
+        self.gesture = self.effect = self.error = self.warning = self.connection = ""
         self.room_state = ""
         self.fps = 0
         self.record_at = 0
+        self.snapshot = None
         self.automatic = True
-        self.version = 0
         self.thread = threading.Thread(target=self.run, name="Lensvia USB")
 
     def start(self):
@@ -98,15 +109,26 @@ class Session:
 
     def camera(self):
         try:
-            for image in self.source(self.serial, self.stop):
-                if self.stop.is_set():
+            while not self.stop.is_set():
+                try:
+                    for image in self.source(self.serial, self.stop):
+                        if self.stop.is_set():
+                            return
+                        self.connection = ""
+                        self.latest = time.monotonic(), image
+                        self.ready.set()
                     break
-                self.latest = image
-        except (OSError, EOFError, ValueError, av_error):
-            if not self.stop.is_set():
-                self.error = "Zkontroluj USB, zapni webkameru na telefonu a vypni v něm mikrofon."
+                except (ValueError, av_error):
+                    self.error = "Zkontroluj režim USB a vypni mikrofon na telefonu."
+                    break
+                except (OSError, EOFError):
+                    self.connection = "Čekám na USB. Na telefonu zapni webkameru a vypni mikrofon."
+                    self.preview = self.latest = None
+                    self.record_at = 0
+                    self.stop.wait(.8)
         finally:
             self.stop.set()
+            self.ready.set()
 
     def recognize(self):
         vision, gates = None, Gestures()
@@ -114,7 +136,8 @@ class Session:
         enabled = {k for k, rule in self.rules.items() if rule["effect"] != "off"}
         try:
             while not self.stop.is_set():
-                image = self.latest
+                sample_frame = self.latest
+                image = sample_frame[1] if sample_frame else None
                 if image is None or image is last or not enabled or not self.automatic:
                     if not self.automatic:
                         gates, self.gesture = Gestures(), ""
@@ -130,58 +153,69 @@ class Session:
                 self.gesture = gates.update(sample, start, enabled) if self.automatic else ""
                 self.stop.wait(max(.005, .072 - (time.monotonic() - start)))
         except Exception:
+            self.gesture = ""
             self.warning = "Gesta nejsou dostupná. Použij ruční ovládání."
         finally:
             if vision:
                 vision.close()
 
     def background(self):
-        revision = -1
         try:
+            room = read_room(self.room)
             while not self.stop.is_set():
-                if revision != self.version:
-                    revision = self.version
-                    room = read_room(self.room)
-                    self.plate = None
-                image = self.latest
+                if self.snapshot is not None:
+                    snap, self.snapshot = self.snapshot, None
+                    try:
+                        save_room(self.room, snap)
+                        room = snap
+                        self.room_state = "Pozadí uloženo"
+                    except (OSError, cv.error):
+                        self.warning = "Pozadí se nepodařilo uložit."
+                sample_frame = self.latest
+                image = sample_frame[1] if sample_frame else None
                 if image is not None and room is not None:
                     fitted, matched = align(room, image)
-                    if revision == self.version:
-                        self.plate = fitted
-                        self.room_state = "Pozadí zarovnáno" if matched else "Zkontroluj polohu kamery a pozadí"
-                self.stop.wait(1.25)
+                    self.plate = fitted
+                    self.room_state = ("Pozadí zarovnáno" if matched else "Vyfoť nové pozadí" if fitted is None
+                                       else "Zkontroluj polohu kamery a pozadí")
+                for _ in range(25):
+                    if self.snapshot is not None or self.stop.wait(.05):
+                        break
         except (cv.error, OSError, ValueError):
             self.room_state = "Pořiď nový snímek pokoje."
 
     def render(self, publisher):
         timeline, effect = Timeline(), Effect()
         media = {}
+        by_path = {}
+        remaining = 256 * 1024**2
         for key, rule in self.rules.items():
             if rule["effect"] == "file":
                 try:
-                    media[key] = Media(rule["path"])
+                    path = rule["path"]
+                    if path not in by_path:
+                        asset = Media(path, remaining)
+                        remaining -= sum(frame.nbytes for frame in asset.frames)
+                        by_path[path] = asset
+                    media[key] = by_path[path]
                 except (OSError, ValueError, ImageError, EOFError, SyntaxError):
                     self.warning = "Obrázek nelze načíst. Vyber jiný soubor."
         last = None
         count, mark = 0, time.monotonic()
         while not self.stop.is_set():
-            live = self.latest
-            if live is last:
-                self.stop.wait(.002)
+            self.ready.wait(.15)
+            self.ready.clear()
+            sample_frame = self.latest
+            if sample_frame is None or sample_frame is last:
                 continue
-            if last is not None and last.shape != live.shape:
-                effect = Effect()
-            last = live
+            last = sample_frame
+            acquired, live = sample_frame
             now = time.monotonic()
-            if self.record_at and now >= self.record_at:
+            if now - acquired > .25:
+                continue
+            if self.record_at and acquired >= self.record_at:
                 self.record_at = 0
-                try:
-                    save_room(self.room, live)
-                    self.version += 1
-                    self.plate = live
-                    self.room_state = "Pozadí uloženo"
-                except (OSError, cv.error):
-                    self.warning = "Pozadí se nepodařilo uložit."
+                self.snapshot = live
             try:
                 button = self.buttons.get_nowait()
             except queue.Empty:
@@ -193,10 +227,10 @@ class Session:
             if rule.get("effect") == "file":
                 h, w = live.shape[:2]
                 out = media[key].frame(now - timeline.since, w, h) if key in media else np.full_like(live, DARK)
-            if not self.stop.is_set():
-                publisher.send(out)
+            if not self.stop.is_set() and time.monotonic() - acquired <= .25:
+                publisher.send(out, acquired)
                 self.preview = out
-            count += 1
+                count += 1
             if now - mark >= 1:
                 self.fps = round(count / (now - mark))
                 count, mark = 0, now
@@ -221,4 +255,4 @@ class Session:
                 publisher.close()
             for worker in workers:
                 worker.join()
-            self.preview = self.latest = self.plate = None
+            self.preview = self.latest = self.plate = self.snapshot = None

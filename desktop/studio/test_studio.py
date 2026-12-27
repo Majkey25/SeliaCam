@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -14,7 +15,8 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from bridge import Publisher, nv12, STOP
+from bridge import Publisher, nv12
+from channel import STOP
 from effects import align, DARK, Dust, Media
 from engine import Effect, Session, Timeline, read_room, save_room
 from gestures import Gestures, Sample
@@ -49,6 +51,14 @@ class StudioTest(unittest.TestCase):
         for t, gap in [(0, .1), (.15, .12), (1.4, .9)]:
             self.assertEqual(g.update(Sample("", gap, .3), t, {"snap"}), "")
 
+    def test_fist_to_thumb_is_not_snap(self):
+        for fist in (Sample("fist", .22, .45), Sample("", .21, .5, extended=False)):
+            gates = Gestures()
+            thumb = Sample("thumb", .9, .45)
+            for t, pose, expected in [(0, fist, ""), (.1, fist, ""), (.2, thumb, ""), (.45, thumb, "thumb"),
+                                      (.81, Sample("thumb", .94, .42, score=.5), "thumb")]:
+                self.assertEqual(gates.update(pose, t, {"thumb", "snap"}), expected)
+
     def test_timer_and_manual_do_not_retrigger(self):
         for end in ("timer", "manual"):
             rules = {"thumb": {"effect": "dust", "end": end}}
@@ -58,6 +68,23 @@ class StudioTest(unittest.TestCase):
             self.assertEqual(state.step(5, "thumb", rules), "thumb" if end == "manual" else "")
             self.assertEqual(state.step(6, "thumb", rules, ""), "")
             self.assertEqual(state.step(8, "thumb", rules), "")
+
+    def test_slow_negative_samples_release_gestures(self):
+        g = Gestures()
+        for key in ("thumb", "snap"):
+            g.active, g.seen, g.last = key, 1, 1
+            self.assertEqual(g.update(Sample(), 1.75, {key}), "")
+
+    def test_held_snap_stays_opaque_after_rotation_and_updates_light(self):
+        live = np.full((90, 160, 3), 255, np.uint8)
+        effect = Effect()
+        for i in range(13):
+            effect.render(live, i / 10, True, None)
+        rotated = np.ascontiguousarray(np.rot90(live))
+        room = np.full_like(rotated, 81)
+        self.assertTrue((effect.render(rotated, 1.3, True, None) == DARK).all())
+        self.assertLess(effect.render(rotated, 1.4, True, room).max(), 100)
+        self.assertTrue(np.array_equal(effect.render(rotated, 1.8, True, room), room))
 
     def test_media_and_opaque_padding(self):
         p = self.root / "image.png"
@@ -80,6 +107,7 @@ class StudioTest(unittest.TestCase):
         frame = np.roll(room, (5, 9), (0, 1)) + 15
         frame[60:, 200:450] = 0
         fitted, ok = align(room, frame)
+        self.assertIsNone(align(room, np.rot90(frame))[0])
         self.assertTrue(ok)
         self.assertLess(float(cv.absdiff(fitted, frame)[20:, 20:180].mean()), 10)
         self.assertGreater(fitted[120:300, 240:420].mean(), 85)
@@ -113,6 +141,7 @@ class StudioTest(unittest.TestCase):
                         Publisher(ns)
                     self.assertFalse(channel.send(image))
                     struct.pack_into("<Q", reader, 0, channel.k.GetTickCount64())
+                    self.assertFalse(channel.send(image, time.monotonic() - 3))
                     self.assertTrue(channel.send(image))
                     self.assertEqual(struct.unpack_from("<II", reader, 16), (160, 90))
                     self.assertEqual(reader[24:24+packed.size], packed.tobytes())
@@ -121,10 +150,39 @@ class StudioTest(unittest.TestCase):
                 self.assertEqual(reader[:24], bytes(24))
                 self.assertGreater(struct.unpack_from("<Q", reader, STOP)[0], 0)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows channel")
+    def test_guard_closes_if_owner_disappears(self):
+        import mmap
+        ns = f"Lensvia.Guard.{os.getpid()}"
+        channel = Publisher(ns)
+        with mmap.mmap(-1, STOP + 8, tagname="Local\\" + ns + ".v1") as reader:
+            channel.mem.close()
+            channel.release()
+            channel.guard.communicate(timeout=4)
+            self.assertEqual(channel.guard.returncode, 0)
+            self.assertGreater(struct.unpack_from("<Q", reader, STOP)[0], 0)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows channel")
+    def test_stop_blocks_takeover_during_contention(self):
+        ns = f"Lensvia.Busy.{os.getpid()}"
+        channel = Publisher(ns)
+        self.assertEqual(channel.k.WaitForSingleObject(channel.gate, 1000), 0)
+        closer = threading.Thread(target=channel.close)
+        closer.start()
+        try:
+            closer.join(1.1)
+            self.assertTrue(closer.is_alive())
+            with self.assertRaises(FileExistsError):
+                Publisher(ns)
+        finally:
+            channel.k.ReleaseMutex(channel.gate)
+            closer.join(2)
+        self.assertFalse(closer.is_alive())
+
     def test_shutdown_and_no_room_capture_by_default(self):
         seen = []
         class Output:
-            def send(self, image):
+            def send(self, image, acquired):
                 seen.append(image[0, 0, 0])
             def close(self):
                 seen.append("done")
@@ -144,6 +202,24 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(seen[0], 140)
         self.assertEqual(seen[-1], "done")
         self.assertFalse(room.exists())
+
+    def test_reconnect_keeps_channel_and_uses_same_phone(self):
+        events = []
+        class Output:
+            def send(self, image, acquired):
+                events.append("frame")
+            def close(self):
+                events.append("end")
+        def stream(serial, stop):
+            events.append(serial)
+            if len(events) == 1:
+                raise EOFError()
+            yield np.zeros((128, 128, 3), np.uint8)
+            stop.wait(.15)
+        s = Session("phone", {}, self.root / "room.png", stream, Output)
+        s.start()
+        s.thread.join(4)
+        self.assertEqual(events, ["phone", "phone", "frame", "end"])
 
     def test_window_starts_off(self):
         from studio import QApplication, Studio

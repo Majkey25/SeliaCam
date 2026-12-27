@@ -15,6 +15,8 @@ class Sample:
     gap: float = -1
     wrist: float = 1
     face: str = ""
+    extended: bool = True
+    score: float = 1.
 
 
 class Gestures:
@@ -29,7 +31,6 @@ class Gestures:
         if self.last is not None and now - self.last > .6:
             self.pinch = self.last_close = None
             self.candidate = ""
-            self.seen = now
         self.last = now
         if self.active:
             if self.active == "snap":
@@ -42,7 +43,9 @@ class Gestures:
                 self.active = self.candidate = ""
             return self.active
 
-        if "snap" in enabled and 0 <= s.gap < .30:
+        if s.pose == "fist" or not s.extended:
+            self.last_close = None
+        elif "snap" in enabled and 0 <= s.gap < .30:
             if self.last_close is None or now - self.last_close > .32:
                 self.pinch = now
             self.last_close = now
@@ -58,7 +61,7 @@ class Gestures:
                     self.active, self.seen, self.wrist = "snap", now, s.wrist
                     return self.active
 
-        pose = s.pose if s.pose in enabled else s.face if s.face in enabled else ""
+        pose = s.pose if s.pose in enabled and s.score >= .62 else s.face if s.face in enabled else ""
         if pose != self.candidate:
             self.candidate, self.since = pose, now
         if pose and now - self.since >= (.11 if pose == "wink" else .21):
@@ -83,6 +86,7 @@ class Vision:
         mode = api.RunningMode.VIDEO
         pose = face = ""
         gap, wrist = -1, 1
+        extended, confidence = False, 0
         if enabled.intersection(HANDS):
             if self.hand is None:
                 self.hand = api.GestureRecognizer.create_from_options(api.GestureRecognizerOptions(
@@ -98,9 +102,11 @@ class Vision:
                 span = max(distance(0, 9), distance(5, 17))
                 if span >= 10:
                     gap, wrist = distance(4, 12) / span, p[0].y
+                    extended = distance(0, 12) > distance(0, 9)
                 if result.gestures and result.gestures[0]:
                     best = result.gestures[0][0]
-                    if best.score >= .62:
+                    confidence = best.score
+                    if confidence >= .45:
                         pose = POSES.get(best.category_name, "")
         if enabled.intersection(FACES):
             if self.face is None:
@@ -118,7 +124,7 @@ class Vision:
                     face = "surprise"
                 elif (scores["mouthSmileLeft"] + scores["mouthSmileRight"]) / 2 > .66:
                     face = "smile"
-        return Sample(pose, gap, wrist, face)
+        return Sample(pose, gap, wrist, face, extended, confidence)
 
     def close(self):
         for model in (self.hand, self.face):
