@@ -500,7 +500,6 @@ final class Capture implements AutoCloseable {
 
     @Override public void close() {
         synchronized (this) {
-            replacement = replacement();
             closed = true;
             if (handler == null) return;
         }

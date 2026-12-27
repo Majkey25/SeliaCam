@@ -256,11 +256,10 @@ public final class CameraService extends Service {
                 if (mic != null) mic.close();
                 peer = null;
                 Capture current = capture;
+                // Clear can run as soon as capture becomes null, even while close is waiting.
+                if (current != null) replacement = current.replacement();
                 capture = null;
-                if (current != null) {
-                    current.close();
-                    replacement = current.replacement();
-                }
+                if (current != null) current.close();
             } finally { if (wake.isHeld()) wake.release(); }
             if (owner == link) status(failed.get() ? R.string.camera_error : R.string.waiting);
         }

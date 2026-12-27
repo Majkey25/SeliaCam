@@ -104,10 +104,13 @@ final class MotionTest {
         java.nio.FloatBuffer person = java.nio.FloatBuffer.allocate(16 * 16);
         java.util.Arrays.fill(person.array(), 1);
         for (int i = 0; i < 16 * 16; i++) redFrame.put(i * 4, (byte)255);
-        lost.update(redFrame, person);
-        for (int i = 0; i < 4; i++) lost.update(redFrame, java.nio.FloatBuffer.allocate(16 * 16));
+        lost.update(redFrame, java.nio.FloatBuffer.allocate(16 * 16));
         lost.update(redFrame, person);
         ByteBuffer filled = ByteBuffer.allocate(4 * 4 * 4);
+        lost.write(filled);
+        check((filled.get(0) & 255) < 100, "First missed mask learned foreground as background");
+        for (int i = 0; i < 4; i++) lost.update(redFrame, java.nio.FloatBuffer.allocate(16 * 16));
+        lost.update(redFrame, person);
         lost.write(filled);
         check((filled.get(0) & 255) < 100, "Lost masks learned foreground as background");
         lost.clear();
