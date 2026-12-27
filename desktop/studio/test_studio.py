@@ -68,6 +68,22 @@ class StudioTest(unittest.TestCase):
             self.assertEqual(gates.update(Sample("", .8, .75), t, {"snap"}, 1), "snap")
         self.assertEqual(gates.update(Sample(), 1.8, {"snap"}, 1), "")
 
+    def test_fist_cancels_pending_pinch_before_thumb(self):
+        for fist in (Sample("fist", .22, .45), Sample("", .21, .5, extended=False)):
+            gates = Gestures()
+            pinch, thumb = Sample("", .1, .4), Sample("thumb", .9, .45)
+            for t, pose in [(0, pinch), (.1, pinch), (.2, fist), (.3, thumb), (.55, thumb)]:
+                self.assertEqual(gates.update(pose, t, {"thumb", "snap"}), "thumb" if t == .55 else "")
+
+    def test_snap_low_in_frame_ends_at_bottom(self):
+        gates = Gestures()
+        for t in (0, .1):
+            gates.update(Sample("", .15, .80), t, {"snap"})
+        self.assertEqual(gates.update(Sample("", .8, .80), .2, {"snap"}), "snap")
+        for t in (.4, .6, .8):
+            result = gates.update(Sample("", .8, .98), t, {"snap"})
+        self.assertEqual(result, "")
+
     def test_manual_return_discards_late_inference(self):
         session = Session("mock", {"thumb": {"effect": "file"}}, self.root / "room.png")
         session.latest = time.monotonic(), np.zeros((128, 128, 3), np.uint8), 0
@@ -99,6 +115,33 @@ class StudioTest(unittest.TestCase):
             model.return_value.read.side_effect = miss
             session.recognize()
         self.assertEqual(session.gesture, "snap")
+        later = time.monotonic() + 1
+        gates.resume(later)
+        self.assertEqual(gates.update(Sample(), later, {"snap"}), "")
+
+    def test_video_stall_without_disconnect_grants_one_grace_interval(self):
+        image = np.zeros((128, 128, 3), np.uint8)
+        def stream(*args):
+            yield image, 0
+        s = Session("mock", {"snap": {"effect": "dust"}}, self.root / "room.png", stream)
+        s.latest = time.monotonic() - 1, image, 0
+        s.camera()
+        self.assertTrue(s.reconnecting.is_set())
+
+    def test_return_cancels_pending_thumb_and_preserves_held_thumb(self):
+        gates = Gestures()
+        thumb = Sample("thumb", 1, .5)
+        def update(t, sample):
+            return gates.update(sample, t, {"thumb"}, ignore_before=1.1 if t < 2 else 2.1)
+        gates.update(thumb, 1, {"thumb"})
+        self.assertEqual(update(1.3, thumb), "")
+        self.assertEqual(update(1.6, thumb), "")
+        self.assertEqual(update(1.7, Sample()), "")
+        self.assertEqual(update(1.75, thumb), "")
+        self.assertEqual(update(1.99, thumb), "thumb")
+        self.assertEqual(update(2.33, Sample()), "thumb")
+        self.assertEqual(update(2.5, thumb), "thumb")
+        self.assertEqual(update(2.9, Sample()), "")
 
     def test_timer_and_manual_do_not_retrigger(self):
         for end in ("timer", "manual"):

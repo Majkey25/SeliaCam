@@ -23,12 +23,26 @@ class Gestures:
     """Snap is an edge, followed by a raised wrist. A thumb is a continuous pose."""
     def __init__(self):
         self.pinch = self.last_close = self.last = None
-        self.candidate = self.active = ""
+        self.candidate = self.active = self.suppressed = ""
         self.since = self.seen = 0
         self.wrist = 0
         self.orientation = None
+        self.missing = False
 
-    def update(self, s, now, enabled, orientation=0):
+    def resume(self, now):
+        # A long video gap earns one grace interval, until we see the hand again.
+        if self.active and not self.missing:
+            self.seen = now
+
+    def update(self, s, now, enabled, orientation=0, ignore_before=0.):
+        if ignore_before and self.last is not None and self.last <= ignore_before:
+            self.pinch = self.last_close = None
+            if self.active:
+                self.seen = max(self.seen, ignore_before)
+            elif self.candidate:
+                self.suppressed, self.candidate = self.candidate, ""
+        if self.suppressed and self.suppressed not in (s.pose, s.face):
+            self.suppressed = ""
         if orientation != self.orientation:
             self.pinch = self.last_close = None
             self.candidate = ""
@@ -44,13 +58,15 @@ class Gestures:
             if self.active == "snap":
                 if self.wrist is None and s.gap >= 0:
                     self.wrist = s.wrist
-                held = s.gap >= 0 and s.wrist < min(1.05, self.wrist + .24)
+                # Near the lower edge there may be less than a full drop left in view.
+                held = s.gap >= 0 and s.wrist < max(self.wrist + .08, min(.92, self.wrist + .24))
             else:
                 held = self.active in (s.pose, s.face)
             if held:
                 self.seen = now
             elif now - self.seen >= (.52 if self.active == "snap" else .28):
                 self.active = self.candidate = ""
+            self.missing = bool(self.active) and not held
             return self.active
 
         # A curled finger is valid on release, never to arm a snap from a fist.
@@ -61,7 +77,7 @@ class Gestures:
             self.candidate = ""
             return ""
         if self.last_close is not None:
-            if now - self.last_close > .42:
+            if now - self.last_close > .42 or 0 <= s.gap < .30:
                 self.last_close = None
             elif s.gap > .55:
                 armed = self.last_close - self.pinch >= .06
@@ -71,6 +87,8 @@ class Gestures:
                     return self.active
 
         pose = s.pose if s.pose in enabled and s.score >= .62 else s.face if s.face in enabled else ""
+        if pose == self.suppressed:
+            pose = ""
         if pose != self.candidate:
             self.candidate, self.since = pose, now
         if pose and now - self.since >= (.11 if pose == "wink" else .21):

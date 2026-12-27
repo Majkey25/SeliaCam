@@ -117,8 +117,11 @@ class Session:
                     for image, orientation in self.source(self.serial, self.stop):
                         if self.stop.is_set():
                             return
+                        acquired = time.monotonic()
+                        if self.latest is not None and acquired - self.latest[0] > .55:
+                            self.reconnecting.set()
                         self.connection = ""
-                        self.latest = time.monotonic(), image, orientation
+                        self.latest = acquired, image, orientation
                         self.ready.set()
                     break
                 except (ValueError, av_error):
@@ -162,8 +165,8 @@ class Session:
                     elif acquired > self.ignore_before and time.monotonic() - acquired <= .55 and not self.connection:
                         if self.reconnecting.is_set():
                             self.reconnecting.clear()
-                            gates.seen = acquired
-                        self.gesture = gates.update(sample, acquired, enabled, orientation)
+                            gates.resume(acquired)
+                        self.gesture = gates.update(sample, acquired, enabled, orientation, self.ignore_before)
                 self.stop.wait(max(.005, .072 - (time.monotonic() - start)))
         except Exception:
             self.gesture = ""
