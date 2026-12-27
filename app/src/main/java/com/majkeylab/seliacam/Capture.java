@@ -58,7 +58,8 @@ final class Capture implements AutoCloseable {
     private boolean dynamicRate;
     private int appliedBitrate;
     private Surface input;
-    private Renderer renderer;
+    private volatile Renderer renderer;
+    private final Context app;
     private final SharedPreferences prefs;
     private Preview preview;
 
@@ -79,6 +80,7 @@ final class Capture implements AutoCloseable {
     private LowLight automatic;
 
     Capture(Context context, Settings settings, SharedPreferences prefs, Listener listener) {
+        app = context.getApplicationContext();
         manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
         this.settings = settings;
         this.prefs = prefs;
@@ -109,6 +111,7 @@ final class Capture implements AutoCloseable {
                         if (submitted) fail(e);
                         else retryDirect();
                     }));
+                    renderer.motion(app, new Motion(prefs), settings);
                     renderer.preview(preview);
                 } catch (IOException unavailable) {
                     // A partially initialized EGL window may still own the old surface.
@@ -191,6 +194,12 @@ final class Capture implements AutoCloseable {
         else if (!closed) handler.post(() -> {
             if (closed) return;
             boolean bitrateChanged = settings.bitrate != value.bitrate;
+            if (renderer != null) {
+                if (settings.rotation != value.rotation || settings.mirror != value.mirror)
+                    renderer.motion(app, new Motion(prefs), value);
+                else if (settings.zoom != value.zoom || settings.stabilization != value.stabilization)
+                    renderer.resetBackground();
+            }
             settings = value;
             if (bitrateChanged && encoder != null) {
                 rate = new StreamRate(value.bitrate);
@@ -217,6 +226,14 @@ final class Capture implements AutoCloseable {
             dynamicRate = appliedBitrate != settings.bitrate;
             return false;
         }
+    }
+
+    Renderer renderer() { return renderer; }
+
+    synchronized void updateMotion() {
+        if (handler != null && !closed) handler.post(() -> {
+            if (renderer != null) renderer.motion(app, new Motion(prefs), settings);
+        });
     }
 
     synchronized void updateLook() {

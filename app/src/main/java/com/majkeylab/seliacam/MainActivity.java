@@ -7,16 +7,24 @@ import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.hardware.camera2.*;
+import android.net.Uri;
 import android.os.*;
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
 import android.util.Range;
 import android.view.*;
 import android.widget.*;
+import java.io.IOException;
 import java.util.*;
 
 import static android.hardware.camera2.CameraCharacteristics.*;
 import static android.view.ViewGroup.LayoutParams.*;
 
 public final class MainActivity extends Activity {
+    // Added to a trigger's ordinal, so the pending trigger survives activity recreation.
+    private static final int GIF_REQUEST = 100;
+    // Main thread only. An import can outlive the activity that started it.
+    private static final Set<Motion.Trigger> importing = EnumSet.noneOf(Motion.Trigger.class);
     private int background, panelColor, muted, accent, selected, foreground, error, stopFill;
     private boolean lightTheme;
     private SharedPreferences prefs;
@@ -29,10 +37,15 @@ public final class MainActivity extends Activity {
     private final Matrix transform = new Matrix();
     private final Matrix previousTransform = new Matrix();
     private Capture.Preview surface;
-    private enum Screen { HOME, SETTINGS, PICTURE }
+    private enum Screen {
+        HOME(R.string.app_name), SETTINGS(R.string.settings), PICTURE(R.string.picture), REACTIONS(R.string.motion);
+        final int title;
+        Screen(int title) { this.title = title; }
+    }
     private Screen screen = Screen.HOME;
     private int toneGroup;
     private boolean lightAdjustments;
+    private ReactionControls reactions;
     private final Runnable ticker = new Runnable() {
         public void run() { refresh(); main.postDelayed(this, 500); }
     };
@@ -156,6 +169,32 @@ public final class MainActivity extends Activity {
         style(t, icon, foreground, panelColor, false);
         return t;
     }
+    private ImageButton iconButton(int icon, String description, Runnable click) {
+        ImageButton b = new ImageButton(this);
+        b.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
+                lightTheme ? 0x19000000 : 0x33ffffff), box(panelColor, 14), null));
+        b.setImageResource(icon);
+        b.setColorFilter(foreground);
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int inset = dp(13);
+        b.setPadding(inset, inset, inset, inset);
+        b.setOnClickListener(v -> click.run());
+        b.setContentDescription(description);
+        return b;
+    }
+    private void mark(TextView view, int icon, boolean active) {
+        view.setSelected(active);
+        style(view, icon, active ? accent : foreground, active ? selected : panelColor, true);
+        view.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        view.setPadding(0, dp(5), 0, dp(3));
+        view.setCompoundDrawablePadding(dp(3));
+    }
+    private LinearLayout column(int top, int bottom) {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(dp(16), dp(top), dp(16), dp(bottom));
+        return column;
+    }
     private LinearLayout row(int h, int margin) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -186,15 +225,17 @@ public final class MainActivity extends Activity {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
-        page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        int width = Math.min(520, getResources().getConfiguration().screenWidthDp);
-        page.setPadding(dp(16), dp(8), dp(16), dp(12));
-        scroll.addView(page, new FrameLayout.LayoutParams(dp(width), WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        android.content.res.Configuration config = getResources().getConfiguration();
+        int width = Math.min(520, config.screenWidthDp);
+        // Keep the preview in view while trying reactions further down the list.
+        boolean pinned = screen == Screen.REACTIONS && config.screenHeightDp >= 600;
+        LinearLayout content = column(pinned ? 0 : 8, 12);
+        scroll.addView(content, new FrameLayout.LayoutParams(dp(width), WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        page = pinned ? column(8, 6) : content;
+        if (pinned) root.addView(page, 0, new LinearLayout.LayoutParams(dp(width), WRAP_CONTENT));
         LinearLayout header = row(48, 0);
         boolean home = screen == Screen.HOME;
-        TextView title = text(home ? getString(R.string.app_name) : getString(screen == Screen.PICTURE
-                ? R.string.picture : R.string.settings), 22, foreground);
+        TextView title = text(getString(screen.title), 22, foreground);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         if (home) {
             Drawable mark = getDrawable(R.drawable.brand_legacy);
@@ -203,20 +244,12 @@ public final class MainActivity extends Activity {
             title.setCompoundDrawablePadding(dp(10));
         }
         header.addView(title, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
-        ImageButton next = new ImageButton(this);
-        next.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
-                lightTheme ? 0x19000000 : 0x33ffffff), box(panelColor, 14), null));
-        next.setImageResource(home ? R.drawable.ic_settings : R.drawable.ic_check);
-        next.setColorFilter(foreground);
-        next.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int inset = dp(13);
-        next.setPadding(inset, inset, inset, inset);
-        next.setOnClickListener(v -> open(home ? Screen.SETTINGS : Screen.HOME));
-        next.setContentDescription(getString(home ? R.string.settings : R.string.close));
-        header.addView(next, dp(48), dp(48));
+        header.addView(iconButton(home ? R.drawable.ic_settings : R.drawable.ic_check,
+                getString(home ? R.string.settings : R.string.close),
+                () -> open(home ? Screen.SETTINGS : Screen.HOME)), dp(48), dp(48));
         if (screen == Screen.SETTINGS) settings();
         else {
-            controls(width - 32, header);
+            controls(width - 32, header, content);
             LinearLayout.LayoutParams dock = new LinearLayout.LayoutParams(dp(width - 32), dp(56));
             dock.setMargins(0, dp(8), 0, dp(14));
             root.addView(action, dock);
@@ -245,7 +278,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void controls(int width, LinearLayout header) {
+    private void controls(int width, LinearLayout header, LinearLayout content) {
         if (screen == Screen.HOME) connectionModes();
         FrameLayout panel = new FrameLayout(this);
         panel.setBackground(box(0xff14201f, 20));
@@ -287,14 +320,16 @@ public final class MainActivity extends Activity {
         stats.setMargins(0,0,dp(12),dp(12));
         panel.addView(info, stats);
 
+        page = content;
+        helper = text("", 13, muted);
+        helper.setLineSpacing(dp(2), 1);
+        reactions = screen == Screen.REACTIONS ? new ReactionControls() : null;
         if (screen == Screen.PICTURE) new PictureControls(header);
-        else cameraControls();
+        else if (screen == Screen.HOME) cameraControls();
 
         action = centeredButton("", R.drawable.ic_play, this::toggle);
         action.setTextSize(17);
-        helper = text("", 13, muted);
-        helper.setLineSpacing(dp(2), 1);
-        add(helper, WRAP_CONTENT, 13);
+        if (reactions == null) add(helper, WRAP_CONTENT, 13);
         pair = centeredButton(getString(R.string.pair_now), R.drawable.ic_lock, this::pair);
         add(pair, 48, 10);
     }
@@ -321,30 +356,35 @@ public final class MainActivity extends Activity {
             cell(tools, tool);
         }
         updateButtons();
-        Look look = new Look(prefs);
-        LinearLayout picture = row(52, 10);
-        picture.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
-                lightTheme ? 0x19000000 : 0x33ffffff), box(panelColor, 14), null));
-        picture.setPadding(dp(14), 0, dp(12), 0);
-        picture.setOnClickListener(v -> open(Screen.PICTURE));
-        TextView title = text(getString(R.string.picture), 15, foreground);
-        Drawable icon = getDrawable(R.drawable.ic_tune).mutate();
-        icon.setTint(accent);
-        title.setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null);
-        title.setCompoundDrawablePadding(dp(10));
-        cell(picture, title);
-        TextView current = text(lookTitle(look), 14, accent);
-        Drawable arrow = getDrawable(R.drawable.ic_chevron).mutate();
-        arrow.setTint(muted);
-        current.setCompoundDrawablesWithIntrinsicBounds(null, null, arrow, null);
-        current.setCompoundDrawablePadding(dp(6));
-        picture.addView(current, WRAP_CONTENT, MATCH_PARENT);
+        link(Screen.PICTURE, R.drawable.ic_tune, lookTitle(new Look(prefs)));
+        link(Screen.REACTIONS, R.drawable.ic_motion_palm,
+                getString(Motion.enabled(prefs) ? R.string.motion_on : R.string.never));
         CameraCharacteristics c = cameras.get(new Settings(prefs).camera);
         Float maxZoom = c == null ? null : c.get(SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
         Range<Integer> ev = c == null ? null : c.get(CONTROL_AE_COMPENSATION_RANGE);
         if (maxZoom != null && maxZoom > 1) slider("zoom", R.string.zoom, R.drawable.ic_zoom, 10, (int)(Math.min(10, maxZoom) * 10));
         if (ev != null && !ev.getLower().equals(ev.getUpper())) slider("ev", R.string.exposure, R.drawable.ic_sun, ev.getLower(), ev.getUpper());
 
+    }
+
+    private void link(Screen target, int symbol, String value) {
+        LinearLayout line = row(52, 10);
+        line.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
+                lightTheme ? 0x19000000 : 0x33ffffff), box(panelColor, 14), null));
+        line.setPadding(dp(14), 0, dp(12), 0);
+        line.setOnClickListener(v -> open(target));
+        TextView title = text(getString(target.title), 15, foreground);
+        Drawable icon = getDrawable(symbol).mutate();
+        icon.setTint(accent);
+        title.setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null);
+        title.setCompoundDrawablePadding(dp(10));
+        cell(line, title);
+        TextView current = text(value, 14, accent);
+        Drawable arrow = getDrawable(R.drawable.ic_chevron).mutate();
+        arrow.setTint(muted);
+        current.setCompoundDrawablesWithIntrinsicBounds(null, null, arrow, null);
+        current.setCompoundDrawablePadding(dp(6));
+        line.addView(current, WRAP_CONTENT, MATCH_PARENT);
     }
 
     private String lookTitle(Look look) {
@@ -448,14 +488,6 @@ public final class MainActivity extends Activity {
                 for (View line : sections.get(i)) line.setVisibility(i == visible ? View.VISIBLE : View.GONE);
         }
 
-        private void mark(TextView view, int icon, boolean active) {
-            view.setSelected(active);
-            style(view, icon, active ? accent : foreground, active ? selected : panelColor, true);
-            view.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            view.setPadding(0, dp(5), 0, dp(3));
-            view.setCompoundDrawablePadding(dp(3));
-        }
-
         private void highlightPreset() {
             for (Look.Preset p : choices.keySet()) mark(choices.get(p), p.icon, look.preset == p);
             TextView custom = choices.get(Look.Preset.CUSTOM);
@@ -557,6 +589,279 @@ public final class MainActivity extends Activity {
 
     private interface OnValue { void set(int value); }
 
+    /** Effects in Motion.Trigger order. Triggers left out stay off. */
+    private enum ReactionPreset {
+        SNAP(R.string.motion_snap_only, R.drawable.ic_motion_snap, Motion.Effect.BOTH),
+        HANDS(R.string.motion_hands, R.drawable.ic_motion_palm, Motion.Effect.DUST, Motion.Effect.RETURN,
+                Motion.Effect.PIXEL, Motion.Effect.CONFETTI, Motion.Effect.CONFETTI, Motion.Effect.PORTAL),
+        PARTY(R.string.motion_party, R.drawable.ic_spark, Motion.Effect.RANDOM, Motion.Effect.CONFETTI,
+                Motion.Effect.PIXEL, Motion.Effect.CONFETTI, Motion.Effect.PORTAL, Motion.Effect.PORTAL,
+                Motion.Effect.CONFETTI, Motion.Effect.PIXEL, Motion.Effect.RANDOM);
+
+        final int label, icon;
+        private final Motion.Effect[] effects;
+        ReactionPreset(int label, int icon, Motion.Effect... effects) {
+            this.label = label;
+            this.icon = icon;
+            this.effects = effects;
+        }
+
+        Motion.Effect get(Motion.Trigger trigger) {
+            return trigger.ordinal() < effects.length ? effects[trigger.ordinal()] : Motion.Effect.OFF;
+        }
+
+        boolean active(SharedPreferences prefs) {
+            for (Motion.Trigger trigger : Motion.Trigger.values())
+                if (get(trigger) != Motion.effect(prefs, trigger)) return false;
+            return true;
+        }
+    }
+
+    private static int label(Motion.Trigger trigger) {
+        return switch (trigger) {
+            case SNAP -> R.string.motion_snap;
+            case PALM -> R.string.motion_palm;
+            case FIST -> R.string.motion_fist;
+            case VICTORY -> R.string.motion_victory;
+            case THUMB -> R.string.motion_thumb;
+            case HEART -> R.string.motion_love;
+            case SMILE -> R.string.motion_smile;
+            case WINK -> R.string.motion_wink;
+            case SURPRISE -> R.string.motion_surprise;
+        };
+    }
+
+    private static int icon(Motion.Trigger trigger) {
+        return switch (trigger) {
+            case SNAP -> R.drawable.ic_motion_snap;
+            case PALM -> R.drawable.ic_motion_palm;
+            case FIST -> R.drawable.ic_motion_fist;
+            case VICTORY -> R.drawable.ic_motion_victory;
+            case THUMB -> R.drawable.ic_motion_thumb;
+            case HEART -> R.drawable.ic_motion_love;
+            case SMILE -> R.drawable.ic_motion_smile;
+            case WINK -> R.drawable.ic_motion_wink;
+            case SURPRISE -> R.drawable.ic_motion_surprise;
+        };
+    }
+
+    private static int label(Motion.Effect effect) {
+        return switch (effect) {
+            case OFF -> R.string.never;
+            case DUST -> R.string.motion_dust;
+            case RETURN -> R.string.motion_return;
+            case BOTH -> R.string.motion_both;
+            case PIXEL -> R.string.motion_pixel;
+            case PORTAL -> R.string.motion_portal;
+            case CONFETTI -> R.string.motion_confetti;
+            case RANDOM -> R.string.motion_random;
+            case GIF -> R.string.motion_gif;
+        };
+    }
+
+    private final class ReactionControls {
+        private final Map<Motion.Trigger, TextView> triggers = new EnumMap<>(Motion.Trigger.class);
+        private final Map<Motion.Trigger, View> buttons = new EnumMap<>(Motion.Trigger.class);
+        private final Map<ReactionPreset, TextView> presets = new EnumMap<>(ReactionPreset.class);
+
+        ReactionControls() {
+            Switch automatic = option(R.string.motion_automatic, R.drawable.ic_motion_palm, "motionEnabled", false);
+            automatic.setEnabled(Motion.supported());
+            automatic.setAlpha(Motion.supported() ? 1f : .45f);
+            automatic.setOnCheckedChangeListener((v, on) -> {
+                prefs.edit().putBoolean("motionEnabled", on).apply();
+                apply();
+            });
+            add(helper, WRAP_CONTENT, 10);
+
+            LinearLayout quick = row(48, 12);
+            cell(quick, centeredButton(getString(R.string.motion_vanish), R.drawable.ic_motion_dust,
+                    () -> play(null, Motion.Effect.DUST)));
+            cell(quick, centeredButton(getString(R.string.motion_back), R.drawable.ic_motion_return,
+                    () -> play(null, Motion.Effect.RETURN)));
+            cell(quick, centeredButton(getString(R.string.motion_clear), R.drawable.ic_motion_clear,
+                    () -> play(null, Motion.Effect.OFF)));
+
+            section(R.string.presets);
+            LinearLayout line = row(56, 6);
+            for (ReactionPreset preset : ReactionPreset.values()) {
+                TextView choice = text(getString(preset.label), 13, foreground);
+                choice.setGravity(Gravity.CENTER);
+                choice.setOnClickListener(v -> confirmGifs(() -> {
+                    for (Motion.Trigger trigger : Motion.Trigger.values())
+                        Motion.set(MainActivity.this, prefs, trigger, preset.get(trigger));
+                    apply();
+                }));
+                mark(choice, preset.icon, false);
+                presets.put(preset, choice);
+                cell(line, choice);
+            }
+
+            section(R.string.motion_hands);
+            TextView guide = text(getString(R.string.motion_snap_help), 13, muted);
+            guide.setLineSpacing(dp(2), 1);
+            add(guide, WRAP_CONTENT, 4);
+            for (Motion.Trigger trigger : Motion.Trigger.values()) {
+                if (trigger == Motion.Trigger.SMILE) section(R.string.motion_face);
+                addTrigger(trigger);
+            }
+            add(centeredButton(getString(R.string.reset), R.drawable.ic_rotate, () -> confirmGifs(() -> {
+                Motion.reset(MainActivity.this, prefs);
+                apply();
+            })), 50, 16);
+            add(text(getString(R.string.motion_privacy), 13, muted), WRAP_CONTENT, 14);
+        }
+
+        private void addTrigger(Motion.Trigger trigger) {
+            // Two lines of text set the height, so large fonts are not clipped.
+            LinearLayout line = row(WRAP_CONTENT, 6);
+            line.setMinimumHeight(dp(56));
+            TextView choice = button("", icon(trigger), () -> chooseEffect(trigger));
+            choice.setGravity(Gravity.CENTER_VERTICAL);
+            choice.setLineSpacing(dp(3), 1);
+            highlight(choice, trigger, false);
+            triggers.put(trigger, choice);
+            cell(line, choice);
+            View button = iconButton(R.drawable.ic_play, getString(R.string.motion_play, getString(label(trigger))),
+                    () -> play(trigger, Motion.effect(prefs, trigger)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(52), MATCH_PARENT);
+            lp.leftMargin = dp(6);
+            line.addView(button, lp);
+            buttons.put(trigger, button);
+        }
+
+        private void highlight(TextView choice, Motion.Trigger trigger, boolean on) {
+            choice.setSelected(on);
+            style(choice, icon(trigger), on ? accent : foreground, on ? selected : panelColor, false);
+            choice.setPadding(dp(16), dp(8), dp(12), dp(8));
+            choice.setCompoundDrawablePadding(dp(14));
+        }
+
+        private void apply() {
+            changed("motion");
+            refresh();
+        }
+
+        private void play(Motion.Trigger trigger, Motion.Effect effect) {
+            if (!CameraService.play(trigger, effect)) toast(R.string.motion_live_only);
+        }
+
+        private void chooseEffect(Motion.Trigger trigger) {
+            Motion.Effect[] effects = Motion.Effect.values();
+            String[] labels = new String[effects.length];
+            for (int i = 0; i < effects.length; i++) labels[i] = getString(label(effects[i]));
+            labels[Motion.Effect.DUST.ordinal()] += "\n" + getString(R.string.motion_dust_help);
+            labels[Motion.Effect.GIF.ordinal()] += "\n" + getString(R.string.motion_gif_help);
+            new AlertDialog.Builder(MainActivity.this).setTitle(label(trigger))
+                    .setSingleChoiceItems(labels, Motion.effect(prefs, trigger).ordinal(), (d, i) -> {
+                        d.dismiss();
+                        if (effects[i] == Motion.Effect.GIF) {
+                            pickGif(trigger);
+                            return;
+                        }
+                        Motion.set(MainActivity.this, prefs, trigger, effects[i]);
+                        apply();
+                    }).show();
+        }
+
+        /** Also shows finished imports and recognized triggers, which arrive between taps. */
+        void update(boolean live, boolean rendered) {
+            boolean on = Motion.enabled(prefs), unfiltered = live && !rendered;
+            boolean failed = live && CameraService.motionError();
+            Renderer renderer = CameraService.liveRenderer();
+            boolean badGif = renderer != null && renderer.gifError();
+            Motion.Trigger seen = live && on ? CameraService.lastTrigger() : null;
+            helper.setTextColor(unfiltered || failed || badGif ? error : muted);
+            replace(helper, unfiltered ? getString(R.string.effects_error)
+                    : badGif ? getString(R.string.motion_gif_error)
+                    : failed ? getString(R.string.motion_problem)
+                    : !Motion.supported() ? getString(R.string.motion_unsupported)
+                    : !on ? getString(R.string.motion_off)
+                    : !live ? getString(R.string.motion_ready)
+                    : seen == null ? getString(R.string.motion_watching)
+                    : getString(R.string.motion_seen, getString(label(seen))));
+            for (Motion.Trigger trigger : Motion.Trigger.values()) {
+                TextView choice = triggers.get(trigger);
+                if (choice.isSelected() != (trigger == seen)) highlight(choice, trigger, trigger == seen);
+                boolean busy = importing.contains(trigger);
+                Motion.Effect effect = Motion.effect(prefs, trigger);
+                String name = getString(label(trigger));
+                String value = name + "\n" + getString(busy ? R.string.motion_gif_adding : label(effect));
+                if (!value.contentEquals(choice.getText())) {
+                    SpannableString lines = new SpannableString(value);
+                    lines.setSpan(new ForegroundColorSpan(!busy && effect == Motion.Effect.OFF ? muted : accent),
+                            name.length() + 1, value.length(), 0);
+                    choice.setText(lines);
+                }
+                choice.setEnabled(!busy);
+                View button = buttons.get(trigger);
+                button.setVisibility(effect == Motion.Effect.OFF ? View.GONE : View.VISIBLE);
+                button.setAlpha(live && rendered ? 1f : .45f);
+            }
+            for (ReactionPreset preset : presets.keySet()) {
+                TextView choice = presets.get(preset);
+                boolean active = preset.active(prefs);
+                if (choice.isSelected() != active) mark(choice, preset.icon, active);
+            }
+        }
+    }
+
+    /** Changing every trigger deletes imported GIFs, so ask first when there are any. */
+    private void confirmGifs(Runnable change) {
+        if (!importing.isEmpty()) { toast(R.string.motion_gif_adding); return; }
+        boolean gifs = false;
+        for (Motion.Trigger trigger : Motion.Trigger.values())
+            gifs |= Motion.effect(prefs, trigger) == Motion.Effect.GIF;
+        if (!gifs) { change.run(); return; }
+        new AlertDialog.Builder(this).setMessage(R.string.motion_remove_gifs)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.motion_continue, (d, i) -> change.run()).show();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void pickGif(Motion.Trigger trigger) {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("image/gif"), GIF_REQUEST + trigger.ordinal());
+        } catch (ActivityNotFoundException missing) { toast(R.string.motion_no_picker); }
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        Motion.Trigger[] triggers = Motion.Trigger.values();
+        int index = code - GIF_REQUEST;
+        Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+        if (index < 0 || index >= triggers.length || uri == null) return;
+        if (ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()))
+            importGif(getApplicationContext(), triggers[index], uri);
+        else toast(R.string.motion_gif_error);
+    }
+
+    // Static, so a slow document provider cannot keep a closed activity in memory.
+    private static void importGif(Context app, Motion.Trigger trigger, Uri uri) {
+        if (!importing.isEmpty()) {
+            Toast.makeText(app, R.string.motion_gif_adding, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        importing.add(trigger);
+        Handler ui = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            try {
+                Motion.importGif(app, trigger, uri);
+                ui.post(() -> imported(app, trigger, R.string.motion_gif_saved));
+            } catch (IOException | RuntimeException rejected) {
+                // Document providers can also throw unchecked exceptions, such as SecurityException.
+                ui.post(() -> imported(app, trigger, R.string.motion_gif_error));
+            }
+        }, "gif-import").start();
+    }
+
+    private static void imported(Context app, Motion.Trigger trigger, int message) {
+        importing.remove(trigger);
+        if (message == R.string.motion_gif_saved) changed("motion");
+        Toast.makeText(app, message, Toast.LENGTH_LONG).show();
+    }
+
     private void updateButtons() {
         if (screen != Screen.HOME) return;
         Settings s = new Settings(prefs);
@@ -587,7 +892,7 @@ public final class MainActivity extends Activity {
         boolean live = state == R.string.live;
         Settings s = new Settings(prefs);
         boolean micError = live && s.mic && service.micError;
-        String audio = screen == Screen.PICTURE && s.mic
+        String audio = screen != Screen.HOME && s.mic
                 ? "  ·  " + getString(micError ? R.string.mic_error : R.string.mic_on) : "";
         replace(status, "●  " + getString(state) + audio);
         status.setTextColor(micError || state == R.string.camera_error ? 0xffffac99
@@ -611,6 +916,10 @@ public final class MainActivity extends Activity {
         }
         int mode = prefs.getInt("mode", 0);
         pair.setVisibility(screen == Screen.HOME && mode != 0 && state == R.string.waiting ? View.VISIBLE : View.GONE);
+        if (reactions != null) {
+            reactions.update(live, live && service.effects);
+            return;
+        }
         if (micError || live && !service.effects) {
             helper.setTextColor(error);
             String warning = micError ? getString(R.string.mic_error) : "";
@@ -814,12 +1123,13 @@ public final class MainActivity extends Activity {
             changed("reset");
             toast(R.string.close);
         }),50,16);
-        add(centeredButton(getString(R.string.reset),R.drawable.ic_rotate,() -> {
+        add(centeredButton(getString(R.string.reset),R.drawable.ic_rotate,() -> confirmGifs(() -> {
+            Motion.reset(this, prefs);
             prefs.edit().clear().apply();
             loadCameras();
             changed("reset");
             recreate();
-        }),50,8);
+        })),50,8);
     }
     private void section(int label) {
         TextView heading = text(getString(label),14,accent);
@@ -849,7 +1159,7 @@ public final class MainActivity extends Activity {
         item.setPadding(dp(16),0,dp(16),0);
         add(item,54,10);
     }
-    private void option(int title,int icon,String key,boolean defaultValue) {
+    private Switch option(int title,int icon,String key,boolean defaultValue) {
         Switch sw = new Switch(this);
         sw.setText(title);
         sw.setTextColor(foreground);
@@ -863,6 +1173,7 @@ public final class MainActivity extends Activity {
         sw.setChecked(prefs.getBoolean(key,defaultValue));
         sw.setOnCheckedChangeListener((v,b) -> { put(key,b); updatePower(); });
         add(sw,54,10);
+        return sw;
     }
     private void updatePower() {
         if (prefs.getBoolean("power",false)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -870,7 +1181,7 @@ public final class MainActivity extends Activity {
     }
     private void put(String key, boolean value) { prefs.edit().putBoolean(key,value).apply(); changed(key); }
     private void put(String key, int value) { prefs.edit().putInt(key,value).apply(); changed(key); }
-    private void changed(String key) {
+    private static void changed(String key) {
         CameraService current = CameraService.instance;
         if (current != null) current.update(key);
     }

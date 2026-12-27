@@ -1,0 +1,24 @@
+Lensvia for Android
+
+This distribution includes Google MediaPipe Tasks Vision and Core 0.10.35.
+https://github.com/google-ai-edge/mediapipe
+Copyright The MediaPipe Authors. See Apache-2.0.txt.
+Lensvia removes the remote statistics logger and replaces the logger factory
+with a factory that selects MediaPipe's own no-op implementation.
+
+The following Google MediaPipe model bundles are included for offline use.
+Gesture Recognizer, float16, version 1
+https://developers.google.com/edge/mediapipe/solutions/vision/gesture_recognizer
+Face Landmarker, float16, version 1
+https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker
+Selfie Segmenter, float16, version 1
+https://developers.google.com/edge/mediapipe/solutions/vision/image_segmenter
+
+Guava, Flogger, AndroidX annotations, Error Prone annotations, J2ObjC
+annotations and related Google components use the Apache License 2.0.
+https://github.com/google/guava
+https://github.com/google/flogger
+
+Protobuf Java Lite 4.26.1
+https://github.com/protocolbuffers/protobuf
+See Protobuf.txt.

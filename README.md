@@ -69,6 +69,26 @@ Editing an effect or adjustment saves the whole combination in **Custom**. Try a
 
 Changes apply to both the live preview and the outgoing video. Opening **Picture** alone leaves the camera off. If the phone cannot apply filters at the selected resolution, Lensvia shows a warning and uses the original picture. Try 720p on older phones. The 1.2 desktop receivers work with these controls.
 
+## Trigger live reactions
+
+Open **Reactions** below **Picture**. Use **Vanish**, **Return**, **Clear** or a play button during a call. Opening the menu does not start the camera. The other participants see the same effect as the phone preview.
+
+Automatic reactions start off. On Android 7 or later, switch them on and choose a preset or tap a gesture to assign an effect.
+
+| Preset | Try this |
+| --- | --- |
+| Snap only | Hold your thumb against your middle fingertip for a moment, then separate them quickly. You dissolve into particles and reappear. The app uses the visible motion only. |
+| Hands | Snap to vanish and hold an open palm to return. Try a fist, a V sign, a thumbs-up or the I-love-you sign. |
+| Party | Try a smile, a deliberate wink or a surprised face with raised brows and an open mouth. This preset also maps the hand gestures. |
+
+Keep the hand or face in good light. Set rotation so the preview is upright. Hold a pose for about half a second and release it before repeating it. To avoid accidental reactions, assign **Off** to any triggers you do not need. **Random** picks a temporary effect. **Clear** ends the current effect.
+
+Choose **Your GIF** for a trigger and select an animated GIF up to 6 MiB and 1280 × 1280. It replaces the video for four seconds. The phone keeps a private copy for that trigger. Changing the assignment or resetting it deletes that copy. The original file stays in place.
+
+The phone estimates the background behind people from surrounding pixels. Edges can be visible, especially with fast motion. When there is no usable mask, the transition covers the whole image. The effect can include other people in view. **Stop the camera for privacy.**
+
+The APK includes Google MediaPipe models for hand gestures, facial landmarks and person segmentation. Processing stays on the phone. The app does not store video frames or identify people. Recognition uses extra power. Turn off automatic reactions to use the buttons alone.
+
 ## Windows setup
 
 1. For USB, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) first. Put ADB on PATH or use the standard Android SDK location. Enable USB debugging, connect a data cable and authorize only a computer you trust. Use one connected USB phone with the standard ADB shell.
@@ -128,6 +148,8 @@ To remove the Windows component, close camera clients and the tray helper, run `
 
 Use JDK 17, Android SDK 36 and the included Gradle wrapper. Build a debug APK with `gradlew.bat :app:assembleDebug` or run `./gradlew :app:assembleDebug` on Linux.
 
+The build downloads the versioned model files and verifies their SHA-256 values in [vision.gradle](app/vision.gradle). This script also replaces the statistics factory with MediaPipe’s no-op logger and excludes the transport library. Test builds use separate, checksum-verified MediaPipe test photos. Only the instrumentation APK includes these photos. The [third-party notices](app/src/main/assets/licenses/NOTICE.txt) ship with the Android app.
+
 Before publishing an Android release, commit the version changes and start from a clean checkout of the commit you will tag. Run `gradlew.bat :app:clean :app:assembleRelease :app:lintRelease` and sign the unsigned APK with your own Android signing key. Keep the final APK and signing outputs outside the checkout. Run both checks on the file you will upload.
 
 ```bat
@@ -137,7 +159,7 @@ python tests\verify_apk_revision.py ..\Lensvia.apk
 
 Stop if either check fails or the signing certificate differs from the expected release certificate. The Python 3 check compares the embedded Git revision with the current commit. It cannot prove that the packaged code came from that commit.
 
-To check the GPU and network connections on an Android test device, install the debug app and its test APK. Synthetic color patches test orientation, selective yellow reduction, animated grain, stacked effects, strength and saved adjustments. A TLS test on the device's loopback interface checks pairing, name queries, login deadlines, concurrent connections, a synthetic video packet and revocation. Neither test opens the camera or microphone.
+To check the GPU and network connections on an Android test device, install the debug app and its test APK. Use a disposable debug installation. The tests clear debug reaction files. Synthetic color patches test orientation, selective yellow reduction, animated grain, stacked effects, strength and saved adjustments. The motion tests check gestures and an expression on test photos, person segmentation, a two-frame GIF and the outgoing video surface. A TLS test on the device's loopback interface checks pairing, name queries, login deadlines, concurrent connections, a synthetic video packet and revocation. The default tests do not open the camera or microphone.
 
 ```bat
 gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest

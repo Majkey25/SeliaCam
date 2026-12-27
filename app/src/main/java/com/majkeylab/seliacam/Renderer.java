@@ -11,6 +11,7 @@ import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.util.Size;
 import android.view.Surface;
 
@@ -146,7 +147,14 @@ final class Renderer implements AutoCloseable {
     private Size previewSize;
     private SurfaceTexture camera;
     private Surface input;
-    private int texture, crop, balance, curve, color, detail;
+    private int program, texture, crop, balance, curve, color, detail;
+    private EGLSurface analysis = EGL14.EGL_NO_SURFACE;
+    private MotionLayer layer;
+    private volatile MotionWorker worker;
+    private volatile boolean motionFailed;
+    private android.content.Context app;
+    private Motion motion;
+    private Settings settings;
     private int film, glow, strength, phase, frameIndex;
     private final float[] matrix = new float[16];
     // glVertexAttribPointer reads the client buffer on every draw.
@@ -184,6 +192,87 @@ final class Renderer implements AutoCloseable {
     Surface input() { return input; }
 
     void look(Look value) { handler.post(() -> { if (!closed) apply(value); }); }
+
+    void motion(android.content.Context app, Motion value, Settings settings) {
+        handler.post(() -> {
+            if (closed) return;
+            MotionWorker.Playback active = worker == null ? null : worker.playing;
+            boolean hidden = active != null && active.reaction.effect == Motion.Effect.DUST;
+            dropMotion();
+            this.app = app;
+            this.settings = settings;
+            motion = value;
+            motionFailed = false;
+            if (hidden || !motion.bindings.isEmpty()) openMotion();
+            if (hidden && worker != null) worker.resumeDust(active.reaction);
+        });
+    }
+
+    void play(Motion.Trigger trigger, Motion.Effect effect) {
+        handler.post(() -> {
+            if (closed || motion == null) return;
+            if (effect == Motion.Effect.OFF && motion.bindings.isEmpty()) dropMotion();
+            else {
+                if (layer == null && effect != Motion.Effect.OFF) openMotion();
+                if (worker != null) worker.play(trigger, effect);
+            }
+        });
+    }
+
+    void resetBackground() {
+        handler.post(() -> {
+            if (!closed && worker != null) worker.resetBackground();
+        });
+    }
+
+    boolean motionError() {
+        MotionWorker current = worker;
+        return motionFailed || (current != null && current.error);
+    }
+
+    boolean gifError() {
+        MotionWorker current = worker;
+        return current != null && SystemClock.elapsedRealtime() < current.gifErrorUntil;
+    }
+
+    Motion.Trigger lastTrigger() {
+        MotionWorker current = worker;
+        return current == null || SystemClock.elapsedRealtime() - current.recognizedAt > 2000 ? null : current.last;
+    }
+
+    int analyzed() {
+        MotionWorker current = worker;
+        return current == null ? 0 : current.analyzed;
+    }
+
+    private void openMotion() {
+        try {
+            boolean swap = settings.rotation % 180 != 0;
+            int w = swap ? size.getHeight() : size.getWidth();
+            int h = swap ? size.getWidth() : size.getHeight();
+            float scale = 384f / Math.max(w, h);
+            layer = new MotionLayer(corners, settings.rotation, settings.mirror, (float)w / h);
+            worker = new MotionWorker(app, motion, Math.max(4, Math.round(w * scale / 4) * 4),
+                    Math.max(4, Math.round(h * scale / 4) * 4));
+            if (Motion.supported()) analysis = window(worker.reader.getSurface());
+        } catch (IOException | RuntimeException | LinkageError unavailable) {
+            motionFailed = true;
+            dropMotion();
+        } finally {
+            GLES20.glUseProgram(program);
+        }
+    }
+
+    private void dropMotion() {
+        if (analysis != EGL14.EGL_NO_SURFACE) {
+            EGL14.eglDestroySurface(display, analysis);
+            analysis = EGL14.EGL_NO_SURFACE;
+        }
+        if (worker != null) worker.close();
+        worker = null;
+        if (layer != null) layer.release();
+        layer = null;
+    }
 
     static Size previewSize(Size video, int width, int height) {
         float scale = Math.min(1f, Math.min((float)width / video.getWidth(), (float)height / video.getHeight()));
@@ -229,9 +318,10 @@ final class Renderer implements AutoCloseable {
         encoder = window(output);
         current(encoder);
 
-        int program = GLES20.glCreateProgram();
+        program = GLES20.glCreateProgram();
         GLES20.glAttachShader(program, shader(GLES20.GL_VERTEX_SHADER, VERTEX));
         GLES20.glAttachShader(program, shader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT));
+        GLES20.glBindAttribLocation(program, 0, "corner");
         GLES20.glLinkProgram(program);
         int[] status = new int[1];
         GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, status, 0);
@@ -273,7 +363,7 @@ final class Renderer implements AutoCloseable {
         input = new Surface(camera);
     }
 
-    private static int shader(int type, String source) throws IOException {
+    static int shader(int type, String source) throws IOException {
         int id = GLES20.glCreateShader(type);
         GLES20.glShaderSource(id, source);
         GLES20.glCompileShader(id);
@@ -312,10 +402,28 @@ final class Renderer implements AutoCloseable {
             camera.getTransformMatrix(matrix);
             float left = matrix[12] + Math.min(0, matrix[0]) + Math.min(0, matrix[4]);
             float top = matrix[13] + Math.min(0, matrix[1]) + Math.min(0, matrix[5]);
-            GLES20.glUniform4f(crop, left, top, Math.abs(matrix[0]) + Math.abs(matrix[4]),
-                    Math.abs(matrix[1]) + Math.abs(matrix[5]));
-            GLES20.glViewport(0, 0, size.getWidth(), size.getHeight());
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            float w = Math.abs(matrix[0]) + Math.abs(matrix[4]);
+            float h = Math.abs(matrix[1]) + Math.abs(matrix[5]);
+            GLES20.glUniform4f(crop, left, top, w, h);
+            if (layer != null) {
+                long now = SystemClock.elapsedRealtime();
+                try {
+                    layer.prepare(worker.playing, now, left, top, w, h);
+                    if (worker.request(now)) {
+                        current(analysis);
+                        GLES20.glViewport(0, 0, worker.width, worker.height);
+                        layer.sample();
+                        check(EGL14.eglSwapBuffers(display, analysis));
+                        current(encoder);
+                    }
+                } catch (IOException | RuntimeException unavailable) {
+                    current(encoder);
+                    motionFailed = true;
+                    dropMotion();
+                }
+                GLES20.glUseProgram(program);
+            }
+            output(size);
             EGLExt.eglPresentationTimeANDROID(display, encoder, timestamp);
             check(EGL14.eglSwapBuffers(display, encoder));
             submitted = true;
@@ -323,8 +431,7 @@ final class Renderer implements AutoCloseable {
             if (screen == EGL14.EGL_NO_SURFACE) return;
             try {
                 current(screen);
-                GLES20.glViewport(0, 0, previewSize.getWidth(), previewSize.getHeight());
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+                output(previewSize);
                 check(EGL14.eglSwapBuffers(display, screen));
                 current(encoder);
             } catch (IOException gone) {
@@ -335,6 +442,15 @@ final class Renderer implements AutoCloseable {
                 closed = true;
                 listener.failed(e, submitted);
             }
+        }
+    }
+
+    private void output(Size target) {
+        GLES20.glViewport(0, 0, target.getWidth(), target.getHeight());
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        if (layer != null) {
+            layer.composite(Math.min(target.getWidth(), target.getHeight()));
+            GLES20.glUseProgram(program);
         }
     }
 
@@ -362,6 +478,7 @@ final class Renderer implements AutoCloseable {
     @Override public void close() {
         closed = true;
         handler.post(() -> {
+            dropMotion();
             if (input != null) input.release();
             if (camera != null) camera.release();
             if (display != EGL14.EGL_NO_DISPLAY) {

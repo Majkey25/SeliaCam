@@ -10,6 +10,9 @@ javac -d build\tests app\src\main\java\com\majkeylab\seliacam\StreamRate.java te
 java -cp build\tests com.majkeylab.seliacam.StreamRateTest || exit /b 1
 javac -cp "%ANDROID_HOME%\platforms\android-36\android.jar" -d build\tests app\src\main\java\com\majkeylab\seliacam\LensChoice.java tests\LensChoiceTest.java || exit /b 1
 java -cp build\tests com.majkeylab.seliacam.LensChoiceTest || exit /b 1
+set "src=app\src\main\java\com\majkeylab\seliacam"
+javac -cp "%ANDROID_HOME%\platforms\android-36\android.jar" -d build\tests "%src%\Motion.java" "%src%\Reaction.java" "%src%\Signals.java" tests\SignalsTest.java || exit /b 1
+java -cp build\tests com.majkeylab.seliacam.SignalsTest || exit /b 1
 "%windir%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /main:CameraNameTest /platform:x64 /r:System.Security.dll /out:build\tests\CameraNameTest.exe tests\CameraNameTest.cs windows\CameraName.cs || exit /b 1
 build\tests\CameraNameTest.exe || exit /b 1
 "%windir%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /main:NameTransportTest /platform:x64 /r:System.Security.dll /out:build\tests\NameTransportTest.exe tests\NameTransportTest.cs windows\CameraName.cs windows\Network.cs windows\NameWatch.cs || exit /b 1

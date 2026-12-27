@@ -7,8 +7,8 @@ android {
         applicationId 'com.majkeylab.seliacam'
         minSdk 21
         targetSdk 36
-        versionCode 12
-        versionName '1.7.1'
+        versionCode 13
+        versionName '1.8.0'
         testInstrumentationRunner 'com.majkeylab.seliacam.PictureTest'
     }
     buildTypes {
@@ -18,4 +18,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    androidResources.noCompress += ['task', 'tflite']
 }
+
+apply from: 'vision.gradle'

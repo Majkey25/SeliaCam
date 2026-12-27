@@ -110,6 +110,11 @@ public final class CameraService extends Service {
     }
 
     void update(String key) {
+        if ("motion".equals(key) || "motionEnabled".equals(key)) {
+            Capture current = capture;
+            if (current != null) current.updateMotion();
+            return;
+        }
         if (Look.KEY.equals(key)) {
             Capture current = capture;
             if (current != null) current.updateLook();
@@ -128,6 +133,29 @@ public final class CameraService extends Service {
             Capture current = capture;
             if (current != null) current.update(settings);
         }
+    }
+
+    static Renderer liveRenderer() {
+        CameraService service = instance;
+        Capture current = service == null || service.state != R.string.live ? null : service.capture;
+        return current == null ? null : current.renderer();
+    }
+
+    static boolean play(Motion.Trigger trigger, Motion.Effect effect) {
+        Renderer renderer = liveRenderer();
+        if (renderer == null) return false;
+        renderer.play(trigger, effect);
+        return true;
+    }
+
+    static boolean motionError() {
+        Renderer renderer = liveRenderer();
+        return renderer != null && renderer.motionError();
+    }
+
+    static Motion.Trigger lastTrigger() {
+        Renderer renderer = liveRenderer();
+        return renderer == null ? null : renderer.lastTrigger();
     }
 
     static void setPreview(Capture.Preview surface) {

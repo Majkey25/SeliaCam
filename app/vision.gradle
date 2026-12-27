@@ -1,0 +1,79 @@
+// MediaPipe's published Tasks build enables Google DataTransport unconditionally.
+// Keep its built-in no-op logger instead. Do not ship transport or its startup services.
+configurations { visionCore { transitive = false } }
+def mp = '0.10.35'
+dependencies {
+    implementation("com.google.mediapipe:tasks-vision:$mp") {
+        exclude group: 'com.google.mediapipe', module: 'tasks-core'
+    }
+    visionCore "com.google.mediapipe:tasks-core:$mp@aar"
+    implementation 'com.google.flogger:flogger:0.6'
+    implementation 'com.google.flogger:flogger-system-backend:0.6'
+    implementation 'com.google.protobuf:protobuf-javalite:4.26.1'
+}
+
+def offline = layout.buildDirectory.dir('vision')
+def unpack = tasks.register('unpackVision', Sync) {
+    from { zipTree(configurations.visionCore.singleFile) }
+    into offline.map { it.dir('core') }
+}
+def classes = tasks.register('offlineClasses', Zip) {
+    dependsOn unpack
+    from { zipTree(offline.get().file('core/classes.jar')) }
+    exclude '**/logging/RemoteLoggingClient*.class', '**/logging/TasksStatsProtoLogger*.class',
+            '**/logging/TasksStatsLoggerFactory.class'
+    archiveFileName = 'classes.jar'
+    destinationDirectory = offline.map { it.dir('lib') }
+}
+def library = tasks.register('offlineVision', Zip) {
+    from(unpack) { exclude 'classes.jar' }
+    from classes
+    archiveFileName = 'offline-vision.aar'
+    destinationDirectory = offline.map { it.dir('aar') }
+}
+dependencies { implementation files(library) }
+
+// Download only at build time. Bundle immutable versions in the APK for offline use.
+def models = [
+    'gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task':
+        '97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482',
+    'face_landmarker/face_landmarker/float16/1/face_landmarker.task':
+        '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff',
+    'image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite':
+        '191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b'
+]
+// Google MediaPipe's public test photos only go into the instrumentation APK.
+def fixtures = [
+    'thumb_up.jpg': '5d673c081ab13b8a1812269ff57047066f9c33c07db5f4178089e8cb3fdc0291',
+    'victory.jpg': '84cb8853e3df614e0cb5c93a25e3e2f38ea5e4f92fd428ee7d867ed3479d5764',
+    'portrait.jpg': 'a6f11efaa834706db23f275b6115058fa87fc7f14362681e6abe14e82749de3e',
+    'fist.jpg': '43fa1cabf3f90d574accc9a56986e2ee48638ce59fc65af1846487f73bb2ef24'
+]
+def prepare = { name, bucket, entries ->
+    def assetsDir = offline.map { it.dir(name) }
+    tasks.register(name) {
+        inputs.properties(entries)
+        outputs.dir(assetsDir)
+        outputs.upToDateWhen { false }
+        doLast {
+            entries.each { path, sha ->
+                def out = assetsDir.get().file(path.tokenize('/').last()).asFile
+                def digest = { bytes -> java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString() }
+                if (!out.exists() || digest(out.bytes) != sha) {
+                    def connection = new URI("https://storage.googleapis.com/$bucket/$path").toURL().openConnection()
+                    connection.connectTimeout = 15000
+                    connection.readTimeout = 60000
+                    def bytes = connection.inputStream.withCloseable { it.bytes }
+                    if (digest(bytes) != sha) throw new GradleException("Unexpected model checksum: $path")
+                    out.bytes = bytes
+                }
+            }
+        }
+    }
+}
+def prepareModels = prepare('prepareModels', 'mediapipe-models', models)
+def prepareFixtures = prepare('prepareFixtures', 'mediapipe-assets', fixtures)
+android.sourceSets.main.assets.srcDir(offline.map { it.dir('prepareModels') })
+android.sourceSets.androidTest.assets.srcDir(offline.map { it.dir('prepareFixtures') })
+tasks.named('preBuild').configure { dependsOn prepareModels, library }
+tasks.matching { it.name == 'mergeDebugAndroidTestAssets' }.configureEach { dependsOn prepareFixtures }

@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.Bitmap;
+import android.graphics.RectF;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.SurfaceTexture;
@@ -22,9 +24,11 @@ import java.util.concurrent.TimeUnit;
 public final class PictureTest extends Instrumentation {
     private static final int SIZE = 128;
     private volatile Exception failure;
+    private boolean camera;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        camera = args != null && "yes".equals(args.getString("live"));
         start();
     }
 
@@ -70,6 +74,13 @@ public final class PictureTest extends Instrumentation {
             renderer.look(new Look(prefs));
             near(render(renderer, sink)[0], 200, 190, 100);
             testFilm(prefs, renderer, sink, original);
+            prefs.edit().clear().apply();
+            renderer.look(new Look(prefs));
+            MotionTest motion = new MotionTest(this, prefs);
+            motion.models();
+            motion.graphics(renderer, sink);
+            result.putString("motion", "Recognition, mask, playback and GIF passed");
+            if (camera) result.putString("camera", motion.camera());
             long login = new LinkTest(getTargetContext()).run();
             result.putString("stream", "Picture tests passed. Yellow patch G-B: 90 -> " + warmth
                     + ". Link tests passed. Login deadline: " + login + " ms.");
@@ -156,7 +167,11 @@ public final class PictureTest extends Instrumentation {
         }
     }
 
-    private int[][] render(Renderer renderer, ImageReader sink) throws Exception {
+    int[][] render(Renderer renderer, ImageReader sink) throws Exception {
+        return render(renderer, sink, null);
+    }
+
+    int[][] render(Renderer renderer, ImageReader sink, Bitmap gesture) throws Exception {
         Surface input = renderer.input();
         Canvas canvas = input.lockCanvas(null);
         Paint paint = new Paint();
@@ -165,6 +180,15 @@ public final class PictureTest extends Instrumentation {
             int x = i % 2 * 64, y = i / 2 * 64;
             paint.setColor(patches[i]);
             canvas.drawRect(x, y, x + 64, y + 64, paint);
+        }
+        if (gesture != null) {
+            float scale = (float)SIZE / Math.max(gesture.getWidth(), gesture.getHeight());
+            float x = gesture.getWidth() * scale / 2, y = gesture.getHeight() * scale / 2;
+            canvas.drawColor(0xff505050);
+            canvas.translate(SIZE / 2f, SIZE / 2f);
+            canvas.rotate(-90);
+            canvas.scale(-1, 1);
+            canvas.drawBitmap(gesture, null, new RectF(-x, -y, x, y), new Paint(Paint.FILTER_BITMAP_FLAG));
         }
         input.unlockCanvasAndPost(canvas);
         long end = SystemClock.elapsedRealtime() + 3000;
