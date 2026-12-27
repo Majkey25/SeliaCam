@@ -104,6 +104,7 @@ class Session:
         self.snapshot = None
         self.automatic = True
         self.ignore_before = 0.
+        self.decisions = threading.Lock()
         self.thread = threading.Thread(target=self.run, name="Lensvia USB")
 
     def start(self):
@@ -154,13 +155,15 @@ class Session:
                 small = cv.resize(image, None, fx=scale, fy=scale, interpolation=cv.INTER_LINEAR)
                 sample = vision.read(cv.cvtColor(small, cv.COLOR_BGR2RGB), int(start * 1000), enabled)
                 acquired, _, orientation = sample_frame
-                if not self.automatic:
-                    gates, self.gesture = Gestures(), ""
-                elif acquired > self.ignore_before and time.monotonic() - acquired <= .55 and not self.connection:
-                    if self.reconnecting.is_set():
-                        self.reconnecting.clear()
-                        gates.seen = acquired
-                    self.gesture = gates.update(sample, acquired, enabled, orientation)
+                # Only serialize the decision with Return, never the model inference.
+                with self.decisions:
+                    if not self.automatic:
+                        gates, self.gesture = Gestures(), ""
+                    elif acquired > self.ignore_before and time.monotonic() - acquired <= .55 and not self.connection:
+                        if self.reconnecting.is_set():
+                            self.reconnecting.clear()
+                            gates.seen = acquired
+                        self.gesture = gates.update(sample, acquired, enabled, orientation)
                 self.stop.wait(max(.005, .072 - (time.monotonic() - start)))
         except Exception:
             self.gesture = ""
@@ -230,9 +233,10 @@ class Session:
                 button = self.buttons.get_nowait()
             except queue.Empty:
                 button = None
-            if button is not None:
-                self.ignore_before = now
-            key = timeline.step(now, self.gesture, self.rules, button)
+            with self.decisions:
+                if button is not None:
+                    self.ignore_before = time.monotonic()
+                key = timeline.step(now, self.gesture, self.rules, button)
             self.effect = key
             rule = self.rules.get(key, {})
             out = effect.render(live, now, rule.get("effect") == "dust", self.plate)
