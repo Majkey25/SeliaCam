@@ -7,11 +7,17 @@ import static com.majkeylab.seliacam.Motion.Effect;
 final class Reaction {
     private static final Effect[] RANDOM = {Effect.BOTH, Effect.PIXEL, Effect.PORTAL, Effect.CONFETTI};
     final Effect effect;
+    final Motion.Trigger gifTrigger;
     final long start;
     final int duration;
 
     Reaction(Effect effect, long start) {
+        this(effect, start, null);
+    }
+
+    Reaction(Effect effect, long start, Motion.Trigger trigger) {
         this.effect = effect;
+        gifTrigger = effect == Effect.GIF ? trigger : null;
         this.start = start;
         duration = switch (effect) {
             case RETURN -> 1500;
@@ -34,6 +40,10 @@ final class Reaction {
     }
 
     boolean expired(long now) { return effect != Effect.DUST && now - start >= duration; }
+
+    boolean replacesVideo(long now) {
+        return effect == Effect.DUST || effect == Effect.GIF && !expired(now);
+    }
 
     float position(long now) {
         long time = Math.max(0, now - start);

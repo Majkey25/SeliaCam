@@ -59,7 +59,7 @@ final class Capture implements AutoCloseable {
     private int appliedBitrate;
     private Surface input;
     private volatile Renderer renderer;
-    private volatile Reaction vanished;
+    private volatile Reaction replacement;
     private final Context app;
     private final SharedPreferences prefs;
     private Preview preview;
@@ -88,9 +88,9 @@ final class Capture implements AutoCloseable {
         this.listener = listener;
     }
 
-    synchronized void start(Reaction vanished) {
+    synchronized void start(Reaction replacement) {
         if (closed || handler != null) return;
-        this.vanished = vanished;
+        this.replacement = replacement;
         worker.start();
         handler = new Handler(worker.getLooper());
         handler.post(this::open);
@@ -108,7 +108,7 @@ final class Capture implements AutoCloseable {
             Size[] textures = info.get(SCALER_STREAM_CONFIGURATION_MAP).getOutputSizes(SurfaceTexture.class);
             if (textures != null && Arrays.asList(textures).contains(size)) {
                 try {
-                    renderer = new Renderer(size, input, new Look(prefs), vanished, (e, submitted) -> handler.post(() -> {
+                    renderer = new Renderer(size, input, new Look(prefs), replacement, (e, submitted) -> handler.post(() -> {
                         if (closed || renderer == null) return;
                         if (submitted) fail(e);
                         else retryDirect();
@@ -121,7 +121,7 @@ final class Capture implements AutoCloseable {
                     prepareEncoder();
                 }
             }
-            if (renderer == null && vanished != null) throw new IOException("Cannot restore Vanish");
+            if (renderer == null && replacement != null) throw new IOException("Cannot restore replacement");
             if (closed) return;
             manager.openCamera(settings.camera, devices, handler);
             opening = true;
@@ -232,7 +232,10 @@ final class Capture implements AutoCloseable {
     }
 
     Renderer renderer() { return renderer; }
-    Reaction vanished() { return vanished; }
+    Reaction replacement() {
+        Renderer current = renderer;
+        return current != null ? current.replacement() : replacement;
+    }
 
     synchronized void updateMotion() {
         if (handler != null && !closed) handler.post(() -> {
@@ -290,8 +293,8 @@ final class Capture implements AutoCloseable {
     // Before sending the first frame we can still switch to the original path
     // without changing the format of an active stream.
     private void retryDirect() {
-        if (vanished != null) {
-            fail(new IOException("Cannot bypass Vanish"));
+        if (replacement != null) {
+            fail(new IOException("Cannot bypass replacement"));
             return;
         }
         if (session != null) session.close();
@@ -475,9 +478,9 @@ final class Capture implements AutoCloseable {
     }
 
     private void releaseEncoder() {
+        if (renderer != null) replacement = renderer.replacement();
         if (encoder != null) encoder.release();
         if (renderer != null) {
-            vanished = renderer.vanished();
             renderer.close();
         }
         renderer = null;
@@ -497,6 +500,7 @@ final class Capture implements AutoCloseable {
 
     @Override public void close() {
         synchronized (this) {
+            replacement = replacement();
             closed = true;
             if (handler == null) return;
         }

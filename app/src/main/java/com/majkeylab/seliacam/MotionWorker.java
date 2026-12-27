@@ -98,6 +98,19 @@ final class MotionWorker implements AutoCloseable {
     void resume(Playback active) {
         // The new viewport invalidates a mask. A GIF can keep showing its last frame.
         start(new Playback(active.reaction, active.gif, active.gif == null ? null : active.texture));
+        if (active.reaction.effect == Effect.GIF && active.gif == null) {
+            // Reconnects carry only timing and a trigger. Stay opaque while reloading.
+            handler.post(() -> {
+                Reaction r = active.reaction;
+                if (closed || r.expired(SystemClock.elapsedRealtime())) return;
+                try {
+                    Movie movie = Motion.movie(context, r.gifTrigger);
+                    start(new Playback(r, movie, gifFrame(movie, SystemClock.elapsedRealtime() - r.start)));
+                } catch (IOException | RuntimeException missing) {
+                    gifErrorUntil = SystemClock.elapsedRealtime() + 2500;
+                }
+            });
+        }
     }
 
     void resetBackground() {
@@ -125,8 +138,10 @@ final class MotionWorker implements AutoCloseable {
             return;
         }
         if (effect == Effect.RANDOM) effect = Reaction.random(random, previous);
-        if (effect == Effect.BOTH && playing != null && playing.reaction.effect == Effect.DUST)
-            effect = Effect.RETURN;
+        if (playing != null && playing.reaction.effect == Effect.DUST) {
+            if (effect == Effect.DUST) return;
+            if (effect == Effect.BOTH) effect = Effect.RETURN;
+        }
         Movie gif = null;
         Texture texture = null;
         if (effect == Effect.GIF) {
@@ -138,13 +153,13 @@ final class MotionWorker implements AutoCloseable {
                 return;
             }
         }
-        start(new Playback(new Reaction(effect, SystemClock.elapsedRealtime()), gif, texture));
+        start(new Playback(new Reaction(effect, SystemClock.elapsedRealtime(), trigger), gif, texture));
     }
 
     private void start(Playback next) {
         handler.removeCallbacks(drawGif);
         previous = next.reaction.effect;
-        needMask = next.gif == null && previous != Effect.CONFETTI;
+        needMask = previous != Effect.GIF && previous != Effect.CONFETTI;
         if (needMask && !error && SystemClock.elapsedRealtime() - lastMask < 900) next.updateMask(background);
         blockedUntil = next.reaction.start + Math.max(1700, next.reaction.duration + 450);
         playing = next;

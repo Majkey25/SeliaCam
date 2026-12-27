@@ -17,7 +17,7 @@ public final class CameraService extends Service {
     private volatile Link link;
     private volatile Capture capture;
     // Keep only the timeline across reconnects within this service. Never retain frames.
-    private Reaction vanished;
+    private Reaction replacement;
     private volatile Closeable peer;
     private volatile Settings settings;
     volatile int state = R.string.starting;
@@ -215,7 +215,8 @@ public final class CameraService extends Service {
                     Link.release(socket);
                 }
             });
-            capture.start(vanished);
+            if (replacement != null && replacement.expired(SystemClock.elapsedRealtime())) replacement = null;
+            capture.start(replacement);
             if (settings.mic) {
                 mic = new Microphone(new Microphone.Listener() {
                     public void pcm(byte[] data, int length) throws IOException {
@@ -252,7 +253,7 @@ public final class CameraService extends Service {
                 capture = null;
                 if (current != null) {
                     current.close();
-                    vanished = current.vanished();
+                    replacement = current.replacement();
                 }
             } finally { if (wake.isHeld()) wake.release(); }
             if (owner == link) status(failed.get() ? R.string.camera_error : R.string.waiting);

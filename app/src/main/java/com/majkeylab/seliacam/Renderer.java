@@ -158,7 +158,7 @@ final class Renderer implements AutoCloseable {
     private MotionLayer layer;
     private volatile MotionWorker worker;
     private volatile boolean motionFailed;
-    private volatile Reaction vanished;
+    private volatile Reaction replacement;
     private android.content.Context app;
     private Motion motion;
     private Settings settings;
@@ -167,9 +167,9 @@ final class Renderer implements AutoCloseable {
     // glVertexAttribPointer reads the client buffer on every draw.
     private final FloatBuffer corners = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
 
-    Renderer(Size size, Surface output, Look look, Reaction vanished, Listener listener) throws IOException {
+    Renderer(Size size, Surface output, Look look, Reaction replacement, Listener listener) throws IOException {
         this.size = size;
-        this.vanished = vanished;
+        this.replacement = replacement;
         this.listener = listener;
         thread.start();
         handler = new Handler(thread.getLooper());
@@ -199,7 +199,7 @@ final class Renderer implements AutoCloseable {
 
     Surface input() { return input; }
 
-    Reaction vanished() { return vanished; }
+    Reaction replacement() { return replacement; }
 
     void look(Look value) { handler.post(() -> { if (!closed) apply(value); }); }
 
@@ -207,7 +207,7 @@ final class Renderer implements AutoCloseable {
         handler.post(() -> {
             if (closed) return;
             MotionWorker.Playback active = worker == null ? null : worker.playing;
-            if (worker == null && vanished != null) active = new MotionWorker.Playback(vanished, null, null);
+            if (worker == null && replacement != null) active = new MotionWorker.Playback(replacement, null, null);
             boolean resume = active != null && !active.reaction.expired(SystemClock.elapsedRealtime());
             dropMotion();
             this.app = app;
@@ -223,7 +223,7 @@ final class Renderer implements AutoCloseable {
         handler.post(() -> {
             if (closed || motion == null) return;
             if (effect == Motion.Effect.OFF && (motion.bindings.isEmpty() || worker == null)) {
-                vanished = null;
+                replacement = null;
                 dropMotion();
             }
             else {
@@ -435,7 +435,7 @@ final class Renderer implements AutoCloseable {
                 long now = SystemClock.elapsedRealtime();
                 try {
                     MotionWorker.Playback active = worker.playing;
-                    vanished = active != null && active.reaction.effect == Motion.Effect.DUST ? active.reaction : null;
+                    replacement = active != null && active.reaction.replacesVideo(now) ? active.reaction : null;
                     layer.prepare(active, now, left, top, w, h, !motionFailed, frameIndex / 1024f);
                     if (!motionFailed && worker.request(now)) {
                         current(analysis);
@@ -475,7 +475,7 @@ final class Renderer implements AutoCloseable {
 
     private void output(Size target) {
         GLES20.glViewport(0, 0, target.getWidth(), target.getHeight());
-        if (layer == null && vanished != null) {
+        if (layer == null && replacement != null && !replacement.expired(SystemClock.elapsedRealtime())) {
             GLES20.glClearColor(.035f, .05f, .12f, 1f);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             return;

@@ -99,6 +99,17 @@ final class MotionTest {
     }
 
     void graphics(Renderer renderer, android.media.ImageReader sink) throws Exception {
+        Background lost = new Background(16, 16);
+        ByteBuffer redFrame = ByteBuffer.allocate(16 * 16 * 4);
+        java.nio.FloatBuffer person = java.nio.FloatBuffer.allocate(16 * 16);
+        java.util.Arrays.fill(person.array(), 1);
+        for (int i = 0; i < 16 * 16; i++) redFrame.put(i * 4, (byte)255);
+        lost.update(redFrame, person);
+        for (int i = 0; i < 4; i++) lost.update(redFrame, java.nio.FloatBuffer.allocate(16 * 16));
+        lost.update(redFrame, person);
+        ByteBuffer filled = ByteBuffer.allocate(4 * 4 * 4);
+        lost.write(filled);
+        check((filled.get(0) & 255) < 100, "Lost masks learned foreground as background");
         renderer.motion(app, new Motion(prefs), new Settings(prefs));
         renderer.play(null, Effect.DUST);
         for (int i = 0; i < 10; i++) {
@@ -112,15 +123,13 @@ final class MotionTest {
         if (Motion.supported()) check(renderer.analyzed() > 0, "No analysis frames");
         renderer.motion(app, new Motion(prefs), new Settings(prefs));
         check(test.render(renderer, sink)[0][0] < 130, "Settings revealed the camera");
-        Reaction hiddenState = renderer.vanished();
+        Reaction hiddenState = renderer.replacement();
         check(hiddenState != null && hiddenState.effect == Effect.DUST, "Missing session state");
-        try (android.media.ImageReader next = android.media.ImageReader.newInstance(128, 128,
-                android.graphics.PixelFormat.RGBA_8888, 3);
-             Renderer reconnected = new Renderer(new android.util.Size(128, 128), next.getSurface(),
-                     new Look(prefs), hiddenState, (e, submitted) -> { throw new AssertionError(e); })) {
-            reconnected.motion(app, new Motion(prefs), new Settings(prefs));
-            check(test.render(reconnected, next)[0][0] < 130, "Reconnect revealed first frame");
-        }
+        renderer.play(null, Effect.DUST);
+        SystemClock.sleep(80);
+        check(test.render(renderer, sink)[0][0] < 130 && renderer.replacement() == hiddenState,
+                "Repeated vanish restarted animation");
+        reconnect(hiddenState);
         Look.select(prefs, Look.Preset.MONO);
         renderer.look(new Look(prefs));
         for (int[] pixel : test.render(renderer, sink))
@@ -135,7 +144,7 @@ final class MotionTest {
         check(test.render(renderer, sink)[0][0] < 130, "Bad GIF revealed camera");
         renderer.play(null, Effect.OFF);
         int[] normal = test.render(renderer, sink)[0];
-        check(Math.abs(normal[0] - 200) <= 3 && renderer.vanished() == null, "Clear did not restore camera");
+        check(Math.abs(normal[0] - 200) <= 3 && renderer.replacement() == null, "Clear did not restore camera");
 
         // Two one-pixel frames, red then green. The real Android GIF decoder must advance.
         byte[] gif = Base64.decode("R0lGODlhAQABAIAAAP8AAAD/ACH5BAAKAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7", 0);
@@ -174,6 +183,7 @@ final class MotionTest {
             int[] resumed = test.render(renderer, sink)[0];
             check(resumed[0] > 230 && resumed[1] < 20 || resumed[1] > 230 && resumed[0] < 20,
                     "Settings interrupted GIF");
+            reconnect(renderer.replacement());
             if (Motion.supported()) {
                 renderer.play(null, Effect.OFF);
                 prefs.edit().putBoolean("motionEnabled", true).putInt("rotation", 90)
@@ -202,6 +212,24 @@ final class MotionTest {
             renderer.motion(app, new Motion(prefs), new Settings(prefs));
         }
         check(!file.exists(), "GIF not removed");
+    }
+
+    private void reconnect(Reaction state) throws Exception {
+        check(state != null, "Lost replacement timeline");
+        try (android.media.ImageReader next = android.media.ImageReader.newInstance(128, 128,
+                android.graphics.PixelFormat.RGBA_8888, 3);
+             Renderer reconnected = new Renderer(new android.util.Size(128, 128), next.getSurface(),
+                     new Look(prefs), state, (e, submitted) -> android.util.Log.e("MotionTest", "Reconnect", e))) {
+            reconnected.motion(app, new Motion(prefs), new Settings(prefs));
+            int[] first = test.render(reconnected, next)[0];
+            check(Math.abs(first[0] - 200) > 10 && reconnected.replacement() == state,
+                    "Reconnect revealed first frame");
+            if (state.effect == Effect.GIF) {
+                SystemClock.sleep(160);
+                int[] pixel = test.render(reconnected, next)[0];
+                check(pixel[0] > 230 && pixel[1] < 20 || pixel[1] > 230 && pixel[0] < 20, "GIF did not resume");
+            }
+        }
     }
 
     // Only invoked explicitly, in the isolated debug package. No microphone, network or file sink.

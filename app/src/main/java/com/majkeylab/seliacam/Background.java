@@ -10,6 +10,7 @@ final class Background {
     private final int[] room, age, fill, work, alpha;
     private final boolean[] known;
     boolean detected;
+    private boolean tracked;
 
     Background(int w, int h) {
         width = w / 4;
@@ -26,7 +27,7 @@ final class Background {
     void clear() {
         Arrays.fill(known, false);
         Arrays.fill(age, 0);
-        detected = false;
+        detected = tracked = false;
     }
 
     void update(ByteBuffer rgba, FloatBuffer mask) {
@@ -43,6 +44,9 @@ final class Background {
         }
         // A two-cell margin avoids retaining the edges of hair or a moving hand.
         detected = count > age.length / 150;
+        // After tracking starts, an empty mask cannot distinguish an empty room from a miss.
+        if (!detected && tracked) return;
+        tracked = detected;
         for (int i = 0; i < age.length; i++) {
             int x = i % width, y = i / width;
             boolean covered = false;

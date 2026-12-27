@@ -126,7 +126,7 @@ final class MotionLayer {
         }
         void main() {
             if (mode == 0) gl_FragColor = vec4(texture2D(frame, sensor).rgb, 1.0);
-            else if (mode == 4) gl_FragColor = texture2D(plate, at);
+            else if (mode == 4) gl_FragColor = hasPlate ? texture2D(plate, at) : vec4(.035,.05,.12,1.);
             else {
                 vec4 result = effectColor();
                 vec2 place = ((sensor - crop.xy) / crop.zw - .5) * vec2(2., -2.);

@@ -57,10 +57,12 @@ final class Signals {
             return null;
         }
         if (!snap || now - pinched > releaseWindow) armed = false;
-        if (armed && gap > .56f) {
-            armed = false;
+        if (gap > .56f) {
             pinched = -1;
-            return Trigger.SNAP;
+            if (armed) {
+                armed = false;
+                return Trigger.SNAP;
+            }
         }
         Trigger t = confidence < .66f ? null : switch (pose) {
             case "Victory" -> Trigger.VICTORY;

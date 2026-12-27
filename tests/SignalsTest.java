@@ -42,6 +42,8 @@ public final class SignalsTest {
         check(slow.hand(1400, "", 0, .1f) == null);
         check(slow.hand(3000, "", 0, .1f) == null);
         check(slow.hand(3300, "", 0, .9f) == null);
+        for (int i = 0; i < 4; i++)
+            check(slow.hand(3700 + 100 * i, "", 0, i % 2 == 0 ? .1f : .8f) == null);
         Signals limited = new Signals(EnumSet.of(Trigger.PALM, Trigger.SMILE));
         check(limited.hand(0, "Closed_Fist", .9f, .1f) == null);
         check(limited.hand(310, "Closed_Fist", .9f, .1f) == null);
@@ -68,6 +70,8 @@ public final class SignalsTest {
         check(reveal.position(0) == 1 && reveal.position(1500) == 0 && reveal.expired(1500));
         check(both.position(0) == 0 && both.position(1680) == 1 && both.position(3500) == 0);
         check(new Reaction(Effect.GIF, 0).expired(4000));
+        Reaction gif = new Reaction(Effect.GIF, 100, Trigger.THUMB);
+        check(gif.gifTrigger == Trigger.THUMB && gif.replacesVideo(4099) && !gif.replacesVideo(4100));
         Random r = new Random(7);
         Effect last = null;
         for (int i = 0; i < 80; i++) {
