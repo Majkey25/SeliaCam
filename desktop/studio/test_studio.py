@@ -59,6 +59,27 @@ class StudioTest(unittest.TestCase):
                                       (.81, Sample("thumb", .94, .42, score=.5), "thumb")]:
                 self.assertEqual(gates.update(pose, t, {"thumb", "snap"}), expected)
 
+    def test_curled_release_and_rotated_wrist(self):
+        gates = Gestures()
+        for t in (0, .1):
+            gates.update(Sample("", .15, .20), t, {"snap"})
+        self.assertEqual(gates.update(Sample("", .81, .2, extended=False), .2, {"snap"}), "snap")
+        for t in (.4, .7, 1.1):
+            self.assertEqual(gates.update(Sample("", .8, .75), t, {"snap"}, 1), "snap")
+        self.assertEqual(gates.update(Sample(), 1.8, {"snap"}, 1), "")
+
+    def test_manual_return_discards_late_inference(self):
+        session = Session("mock", {"thumb": {"effect": "file"}}, self.root / "room.png")
+        session.latest = time.monotonic(), np.zeros((128, 128, 3), np.uint8), 0
+        def delayed(*args):
+            session.ignore_before = time.monotonic()
+            session.stop.set()
+            return Sample("thumb", 1, .6)
+        with patch("engine.Vision") as model, patch("engine.Gestures.update", return_value="thumb"):
+            model.return_value.read.side_effect = delayed
+            session.recognize()
+        self.assertEqual(session.gesture, "")
+
     def test_timer_and_manual_do_not_retrigger(self):
         for end in ("timer", "manual"):
             rules = {"thumb": {"effect": "dust", "end": end}}
@@ -188,7 +209,7 @@ class StudioTest(unittest.TestCase):
                 seen.append("done")
         def stream(serial, stop):
             while not stop.wait(.01):
-                yield np.full((128, 128, 3), 140, np.uint8)
+                yield np.full((128, 128, 3), 140, np.uint8), 0
         room = self.root / "room.png"
         s = Session("", {}, room, stream, Output)
         s.start()
@@ -214,7 +235,7 @@ class StudioTest(unittest.TestCase):
             events.append(serial)
             if len(events) == 1:
                 raise EOFError()
-            yield np.zeros((128, 128, 3), np.uint8)
+            yield np.zeros((128, 128, 3), np.uint8), 0
             stop.wait(.15)
         s = Session("phone", {}, self.root / "room.png", stream, Output)
         s.start()

@@ -102,6 +102,7 @@ class Session:
         self.record_at = 0
         self.snapshot = None
         self.automatic = True
+        self.ignore_before = 0.
         self.thread = threading.Thread(target=self.run, name="Lensvia USB")
 
     def start(self):
@@ -111,11 +112,11 @@ class Session:
         try:
             while not self.stop.is_set():
                 try:
-                    for image in self.source(self.serial, self.stop):
+                    for image, orientation in self.source(self.serial, self.stop):
                         if self.stop.is_set():
                             return
                         self.connection = ""
-                        self.latest = time.monotonic(), image
+                        self.latest = time.monotonic(), image, orientation
                         self.ready.set()
                     break
                 except (ValueError, av_error):
@@ -150,7 +151,11 @@ class Session:
                 scale = 480 / max(image.shape[:2])
                 small = cv.resize(image, None, fx=scale, fy=scale, interpolation=cv.INTER_LINEAR)
                 sample = vision.read(cv.cvtColor(small, cv.COLOR_BGR2RGB), int(start * 1000), enabled)
-                self.gesture = gates.update(sample, start, enabled) if self.automatic else ""
+                acquired, _, orientation = sample_frame
+                if not self.automatic or acquired <= self.ignore_before or time.monotonic() - acquired > .55:
+                    gates, self.gesture = Gestures(), ""
+                else:
+                    self.gesture = gates.update(sample, acquired, enabled, orientation)
                 self.stop.wait(max(.005, .072 - (time.monotonic() - start)))
         except Exception:
             self.gesture = ""
@@ -209,7 +214,7 @@ class Session:
             if sample_frame is None or sample_frame is last:
                 continue
             last = sample_frame
-            acquired, live = sample_frame
+            acquired, live, _ = sample_frame
             now = time.monotonic()
             if now - acquired > .25:
                 continue
@@ -220,6 +225,8 @@ class Session:
                 button = self.buttons.get_nowait()
             except queue.Empty:
                 button = None
+            if button is not None:
+                self.ignore_before = now
             key = timeline.step(now, self.gesture, self.rules, button)
             self.effect = key
             rule = self.rules.get(key, {})

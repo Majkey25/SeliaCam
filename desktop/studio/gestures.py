@@ -26,15 +26,25 @@ class Gestures:
         self.candidate = self.active = ""
         self.since = self.seen = 0
         self.wrist = 0
+        self.orientation = None
 
-    def update(self, s, now, enabled):
+    def update(self, s, now, enabled, orientation=0):
+        if orientation != self.orientation:
+            self.pinch = self.last_close = None
+            self.candidate = ""
+            self.orientation = orientation
+            if self.active == "snap":
+                self.wrist = None
+                self.seen = now
         if self.last is not None and now - self.last > .6:
             self.pinch = self.last_close = None
             self.candidate = ""
         self.last = now
         if self.active:
             if self.active == "snap":
-                held = 0 <= s.gap and s.wrist < min(.92, self.wrist + .24)
+                if self.wrist is None and s.gap >= 0:
+                    self.wrist = s.wrist
+                held = s.gap >= 0 and s.wrist < min(1.05, self.wrist + .24)
             else:
                 held = self.active in (s.pose, s.face)
             if held:
@@ -43,9 +53,8 @@ class Gestures:
                 self.active = self.candidate = ""
             return self.active
 
-        if s.pose == "fist" or not s.extended:
-            self.last_close = None
-        elif "snap" in enabled and 0 <= s.gap < .30:
+        # A curled finger is valid on release, never to arm a snap from a fist.
+        if "snap" in enabled and 0 <= s.gap < .30 and s.pose != "fist" and s.extended:
             if self.last_close is None or now - self.last_close > .32:
                 self.pinch = now
             self.last_close = now

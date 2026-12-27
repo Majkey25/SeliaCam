@@ -68,7 +68,7 @@ def frames(serial, stopped):
                                              cv.ROTATE_90_COUNTERCLOCKWISE)[(flags & 3) - 1])
                 if flags & 4:
                     image = cv.flip(image, 1)
-                yield image
+                yield image, flags
 
 
 def nv12(image):
