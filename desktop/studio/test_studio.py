@@ -79,6 +79,26 @@ class StudioTest(unittest.TestCase):
             model.return_value.read.side_effect = delayed
             session.recognize()
         self.assertEqual(session.gesture, "")
+        session.stop.clear()
+        session.gesture = "thumb"
+        with patch("engine.Vision") as model:
+            model.return_value.read.side_effect = delayed
+            session.recognize()
+        self.assertEqual(session.gesture, "thumb")
+
+    def test_first_miss_after_reconnect_preserves_snap(self):
+        session = Session("mock", {"snap": {"effect": "dust"}}, self.root / "room.png")
+        session.latest = time.monotonic(), np.zeros((128, 128, 3), np.uint8), 0
+        session.reconnecting.set()
+        gates = Gestures()
+        gates.active, gates.orientation = "snap", 0
+        def miss(*args):
+            session.stop.set()
+            return Sample()
+        with patch("engine.Vision") as model, patch("engine.Gestures", return_value=gates):
+            model.return_value.read.side_effect = miss
+            session.recognize()
+        self.assertEqual(session.gesture, "snap")
 
     def test_timer_and_manual_do_not_retrigger(self):
         for end in ("timer", "manual"):

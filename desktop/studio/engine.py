@@ -94,6 +94,7 @@ class Session:
         self.source, self.output = source, output
         self.stop = threading.Event()
         self.ready = threading.Event()
+        self.reconnecting = threading.Event()
         self.buttons = queue.SimpleQueue()
         self.latest = self.preview = self.plate = None
         self.gesture = self.effect = self.error = self.warning = self.connection = ""
@@ -125,6 +126,7 @@ class Session:
                 except (OSError, EOFError):
                     self.connection = "Čekám na USB. Na telefonu zapni webkameru a vypni mikrofon."
                     self.preview = self.latest = None
+                    self.reconnecting.set()
                     self.record_at = 0
                     self.stop.wait(.8)
         finally:
@@ -152,9 +154,12 @@ class Session:
                 small = cv.resize(image, None, fx=scale, fy=scale, interpolation=cv.INTER_LINEAR)
                 sample = vision.read(cv.cvtColor(small, cv.COLOR_BGR2RGB), int(start * 1000), enabled)
                 acquired, _, orientation = sample_frame
-                if not self.automatic or acquired <= self.ignore_before or time.monotonic() - acquired > .55:
+                if not self.automatic:
                     gates, self.gesture = Gestures(), ""
-                else:
+                elif acquired > self.ignore_before and time.monotonic() - acquired <= .55 and not self.connection:
+                    if self.reconnecting.is_set():
+                        self.reconnecting.clear()
+                        gates.seen = acquired
                     self.gesture = gates.update(sample, acquired, enabled, orientation)
                 self.stop.wait(max(.005, .072 - (time.monotonic() - start)))
         except Exception:
