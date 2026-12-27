@@ -55,9 +55,11 @@ public final class SignalsTest {
         check(signals.face(180, 0, .9f, .9f, 0, 0) == null);
         check(signals.face(260, 0, .9f, .1f, 0, 0) == null);
         check(signals.face(420, 0, .9f, .1f, 0, 0) == Trigger.WINK);
-        check(signals.face(800, 0, 0, 0, .8f, .1f) == null);
-        check(signals.face(1000, 0, 0, 0, .8f, .7f) == null);
-        check(signals.face(1400, 0, 0, 0, .8f, .7f) == Trigger.SURPRISE);
+        check(signals.face(500, .9f, 0, 0, 0, 0) == null);
+        check(signals.face(890, .9f, 0, 0, 0, 0) == null);
+        check(signals.face(1200, 0, 0, 0, .8f, .1f) == null);
+        check(signals.face(1300, 0, 0, 0, .8f, .7f) == null);
+        check(signals.face(1700, 0, 0, 0, .8f, .7f) == Trigger.SURPRISE);
         Reaction dust = new Reaction(Effect.DUST, 0);
         Reaction reveal = new Reaction(Effect.RETURN, 0);
         Reaction both = new Reaction(Effect.BOTH, 0);

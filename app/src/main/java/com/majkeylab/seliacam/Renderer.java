@@ -97,11 +97,13 @@ final class Renderer implements AutoCloseable {
                     vec3 printColor = mix(vec3(0.055, 0.095, 0.16), vec3(1.0, 0.91, 0.72), c);
                     c = mix(c, printColor, film.x);
                 }
-                if (live && film.z > 0.0) {
-                    vec2 shift = vec2(3.0 * texel.x, 0.0);
-                    vec3 bleed = vec3(texture2D(frame, uv + shift).r, source.g,
-                            texture2D(frame, uv - shift).b);
-                    c += film.z * (bleed - source) * 0.65;
+                if (film.z > 0.0) {
+                    if (live) {
+                        vec2 shift = vec2(3.0 * texel.x, 0.0);
+                        vec3 bleed = vec3(texture2D(frame, uv + shift).r, source.g,
+                                texture2D(frame, uv - shift).b);
+                        c += film.z * (bleed - source) * 0.65;
+                    }
                     c *= 1.0 - film.z * 0.22 * step(0.5, fract(uv.y / (texel.y * 4.0)));
                 }
                 if (film.w > 0.0) {
@@ -272,7 +274,7 @@ final class Renderer implements AutoCloseable {
             motionFailed = false;
             if (Motion.supported()) {
                 try { analysis = window(worker.reader.getSurface()); }
-                catch (IOException | RuntimeException unavailable) { motionFailed = true; }
+                catch (IOException | RuntimeException unavailable) { motionFailed = worker.error = true; }
             }
         } catch (IOException | RuntimeException | LinkageError unavailable) {
             motionFailed = true;
@@ -446,7 +448,7 @@ final class Renderer implements AutoCloseable {
                     }
                 } catch (IOException | RuntimeException unavailable) {
                     current(encoder);
-                    motionFailed = true;
+                    motionFailed = worker.error = true;
                     layer.prepare(worker.playing, now, left, top, w, h, false, frameIndex / 1024f);
                 }
                 GLES20.glUseProgram(program);

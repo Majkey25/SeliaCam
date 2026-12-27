@@ -743,6 +743,13 @@ public final class MainActivity extends Activity {
         }
 
         private void play(Motion.Trigger trigger, Motion.Effect effect) {
+            Renderer renderer = CameraService.liveRenderer();
+            Reaction active = renderer == null ? null : renderer.replacement();
+            if (active != null && active.effect == Motion.Effect.DUST && effect != Motion.Effect.OFF
+                    && Reaction.automatic(effect, true) == null) {
+                toast(R.string.motion_dust_help);
+                return;
+            }
             if (!CameraService.play(trigger, effect)) toast(R.string.motion_live_only);
         }
 

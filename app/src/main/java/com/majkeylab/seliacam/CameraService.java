@@ -17,7 +17,7 @@ public final class CameraService extends Service {
     private volatile Link link;
     private volatile Capture capture;
     // Keep only the timeline across reconnects within this service. Never retain frames.
-    private Reaction replacement;
+    private volatile Reaction replacement;
     private volatile Closeable peer;
     private volatile Settings settings;
     volatile int state = R.string.starting;
@@ -145,7 +145,13 @@ public final class CameraService extends Service {
 
     static boolean play(Motion.Trigger trigger, Motion.Effect effect) {
         Renderer renderer = liveRenderer();
-        if (renderer == null) return false;
+        if (renderer == null) {
+            CameraService service = instance;
+            if (effect != Motion.Effect.OFF || service == null || service.capture != null
+                    || service.replacement == null) return false;
+            service.replacement = null;
+            return true;
+        }
         renderer.play(trigger, effect);
         return true;
     }

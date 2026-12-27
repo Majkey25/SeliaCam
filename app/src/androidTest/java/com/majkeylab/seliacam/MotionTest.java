@@ -110,6 +110,11 @@ final class MotionTest {
         ByteBuffer filled = ByteBuffer.allocate(4 * 4 * 4);
         lost.write(filled);
         check((filled.get(0) & 255) < 100, "Lost masks learned foreground as background");
+        lost.clear();
+        java.util.Arrays.fill(person.array(), 0, 192, 0);
+        lost.update(redFrame, person);
+        lost.write(filled);
+        check((filled.get(48) & 255) > 240, "Full-width shoulders produced a dark band");
         renderer.motion(app, new Motion(prefs), new Settings(prefs));
         renderer.play(null, Effect.DUST);
         for (int i = 0; i < 10; i++) {
@@ -117,7 +122,7 @@ final class MotionTest {
             SystemClock.sleep(70);
         }
         check(!renderer.motionError(), "GL or analysis failed");
-        SystemClock.sleep(1000);
+        SystemClock.sleep(1450);
         int[] hidden = test.render(renderer, sink)[0];
         check(hidden[0] < 130, "Dust did not reach encoder");
         if (Motion.supported()) check(renderer.analyzed() > 0, "No analysis frames");
@@ -137,11 +142,12 @@ final class MotionTest {
                     "Dust bypassed the monochrome look");
         Look.select(prefs, Look.Preset.NATURAL);
         renderer.look(new Look(prefs));
-        renderer.play(Trigger.THUMB, Effect.GIF);
-        long deadline = SystemClock.elapsedRealtime() + 2000;
-        while (!renderer.gifError() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20);
-        check(renderer.gifError() && !renderer.motionError(), "Bad GIF disabled recognition");
-        check(test.render(renderer, sink)[0][0] < 130, "Bad GIF revealed camera");
+        for (Effect effect : new Effect[]{Effect.CONFETTI, Effect.PIXEL, Effect.PORTAL, Effect.GIF, Effect.RANDOM}) {
+            renderer.play(Trigger.THUMB, effect);
+            SystemClock.sleep(50);
+            check(test.render(renderer, sink)[0][0] < 130 && renderer.replacement() == hiddenState,
+                    effect + " revealed camera");
+        }
         renderer.play(null, Effect.OFF);
         int[] normal = test.render(renderer, sink)[0];
         check(Math.abs(normal[0] - 200) <= 3 && renderer.replacement() == null, "Clear did not restore camera");
@@ -166,6 +172,10 @@ final class MotionTest {
         } catch (IOException expected) { }
         File file = new File(app.getNoBackupFilesDir(), "reaction-THUMB.gif");
         try {
+            renderer.play(Trigger.THUMB, Effect.GIF);
+            long deadline = SystemClock.elapsedRealtime() + 2000;
+            while (!renderer.gifError() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20);
+            check(renderer.gifError() && !renderer.motionError(), "Bad GIF disabled recognition");
             try (FileOutputStream stream = new FileOutputStream(file)) {
                 stream.write(Motion.readGif(new ByteArrayInputStream(gif)));
             }

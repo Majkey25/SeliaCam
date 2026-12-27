@@ -9,7 +9,7 @@ final class Signals {
     private static final class Hold {
         Trigger candidate, latched;
         long since, last, released;
-        Trigger sample(long now, Trigger value, int dwell) {
+        Trigger sample(long now, Trigger value, int dwell, boolean directSwitch) {
             if (now - last > 650) candidate = null;
             last = now;
             if (candidate != value) {
@@ -20,7 +20,7 @@ final class Signals {
                 if (now - released >= 230) latched = null;
             } else {
                 released = now;
-                if (latched != value && now - since >= dwell) {
+                if ((latched == null || directSwitch && latched != value) && now - since >= dwell) {
                     latched = value;
                     return value;
                 }
@@ -53,7 +53,7 @@ final class Signals {
                 armed = true;
                 releaseWindow = Math.max(360, Math.min(600, interval + 100));
             }
-            hand.sample(now, null, 0);
+            hand.sample(now, null, 0, true);
             return null;
         }
         if (!snap || now - pinched > releaseWindow) armed = false;
@@ -72,7 +72,7 @@ final class Signals {
             case "ILoveYou" -> Trigger.HEART;
             default -> null;
         };
-        return hand.sample(now, t != null && enabled.contains(t) ? t : null, 300);
+        return hand.sample(now, t != null && enabled.contains(t) ? t : null, 300, true);
     }
 
     Trigger face(long now, float smile, float left, float right, float jaw, float brow) {
@@ -80,6 +80,6 @@ final class Signals {
         Trigger t = wink ? Trigger.WINK
                 : enabled.contains(Trigger.SURPRISE) && jaw > .42f && brow > .32f ? Trigger.SURPRISE
                 : enabled.contains(Trigger.SMILE) && smile > .66f ? Trigger.SMILE : null;
-        return face.sample(now, t, wink ? 125 : 360);
+        return face.sample(now, t, wink ? 125 : 360, false);
     }
 }

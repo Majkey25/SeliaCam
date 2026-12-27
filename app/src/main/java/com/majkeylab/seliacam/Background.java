@@ -75,8 +75,21 @@ final class Background {
         for (int i = fill.length - 1; i >= 0; i--) {
             if (i % width == width - 1) last = -1;
             if (known[i]) last = room[i];
-            if (fill[i] < 0) fill[i] = last < 0 ? 0x11232a : last;
+            if (fill[i] < 0) fill[i] = last;
             else if (!known[i] && last >= 0) fill[i] = mix(fill[i], last);
+        }
+        // Shoulders can cover a whole row. Extend the nearest visible row across the gap.
+        for (int y = 0; y < height; ) {
+            if (fill[y * width] >= 0) { y++; continue; }
+            int above = y - 1, below = y + 1;
+            while (below < height && fill[below * width] < 0) below++;
+            for (; y < below; y++) {
+                if (above < 0 && below == height) Arrays.fill(fill, y * width, (y + 1) * width, 0x11232a);
+                else {
+                    int source = above >= 0 && (below == height || y - above <= below - y) ? above : below;
+                    System.arraycopy(fill, source * width, fill, y * width, width);
+                }
+            }
         }
         for (int i = 0; i < fill.length; i++) fill[i] = (fill[i] << 8) | alpha[i];
         for (int pass = 0; pass < 3; pass++) {

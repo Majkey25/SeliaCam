@@ -137,11 +137,11 @@ final class MotionWorker implements AutoCloseable {
             blockedUntil = now + 800;
             return;
         }
-        if (effect == Effect.RANDOM) effect = Reaction.random(random, previous);
         if (playing != null && playing.reaction.effect == Effect.DUST) {
-            if (effect == Effect.DUST) return;
-            if (effect == Effect.BOTH) effect = Effect.RETURN;
+            effect = Reaction.automatic(effect, true);
+            if (effect == null) return;
         }
+        if (effect == Effect.RANDOM) effect = Reaction.random(random, previous);
         Movie gif = null;
         Texture texture = null;
         if (effect == Effect.GIF) {
@@ -153,7 +153,11 @@ final class MotionWorker implements AutoCloseable {
                 return;
             }
         }
-        start(new Playback(new Reaction(effect, SystemClock.elapsedRealtime(), trigger), gif, texture));
+        long start = SystemClock.elapsedRealtime();
+        // Give a cold segmenter a short head start before dissolving the whole room.
+        if (effect != Effect.GIF && effect != Effect.CONFETTI && effect != Effect.RETURN
+                && Motion.supported() && !error && (lastMask == 0 || start - lastMask >= 900)) start += 600;
+        start(new Playback(new Reaction(effect, start, trigger), gif, texture));
     }
 
     private void start(Playback next) {
@@ -229,9 +233,13 @@ final class MotionWorker implements AutoCloseable {
             }
             if (needMask || now >= nextMask && config.mask) {
                 vision.segment(background, rgba.duplicate(), width, height);
-                lastMask = now;
+                lastMask = SystemClock.elapsedRealtime();
                 nextMask = now + 550;
-                if (needMask) playing.updateMask(background);
+                if (needMask) {
+                    if (playing.reaction.start > lastMask)
+                        start(new Playback(new Reaction(playing.reaction.effect, lastMask), null, null));
+                    else playing.updateMask(background);
+                }
             }
             if (now >= blockedUntil && (config.hands || config.face)) {
                 Trigger trigger = vision.recognize(rgba.duplicate(), width, height, now);
