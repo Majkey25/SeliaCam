@@ -210,6 +210,20 @@ class StudioTest(unittest.TestCase):
             shown = effect.render(frame, 3.1 + i * .1, False, fitted)
         self.assertIs(shown, frame)
 
+    def test_nv12_preserves_luma_and_interleaves_chroma(self):
+        rng = np.random.default_rng(42)
+        for h, w in [(2, 2), (22, 18), (160, 90), (1080, 1920)]:
+            with self.subTest(height=h, width=w):
+                image = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+                planar = cv.cvtColor(image, cv.COLOR_BGR2YUV_I420).ravel()
+                packed = nv12(image)
+                size = h * w
+                self.assertEqual(packed.shape, planar.shape)
+                self.assertTrue(packed.flags.c_contiguous)
+                np.testing.assert_array_equal(packed[:size], planar[:size])
+                np.testing.assert_array_equal(packed[size::2], planar[size:size + size // 4])
+                np.testing.assert_array_equal(packed[size + 1::2], planar[size + size // 4:])
+
     def test_frame_channel(self):
         image = np.full((90, 160, 3), (33, 75, 120), np.uint8)
         packed = nv12(image)
