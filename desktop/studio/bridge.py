@@ -77,8 +77,9 @@ def nv12(image):
     if max(h, w) > 1920 or min(h, w) > 1080 or w % 2 or h % 2:
         raise ValueError("Invalid output size")
     yuv = cv.cvtColor(image, cv.COLOR_BGR2YUV_I420).reshape(-1)
-    uv = yuv[size:].reshape(2, -1).T.copy()
-    yuv[size:] = uv.ravel()
+    # Interleave the two planar chroma channels with OpenCV's packed merge.
+    u, v = yuv[size:].reshape(2, h // 2, w // 2)
+    yuv[size:] = cv.merge((u, v)).ravel()
     return yuv
 
 
